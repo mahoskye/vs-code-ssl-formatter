@@ -102,26 +102,49 @@ export interface Scope {
 	opener: Statement | undefined;
 	/** Earlier statements of the same scope, in order, without nested blocks. */
 	preceding: Statement[];
+	/** Where the scope ends: the start of its closing keyword, or Infinity. */
+	end: number;
 }
 
-/** The scope around the statement at `index`, up to that statement. */
+/** The scope around the statement at `index`. */
 export function enclosingScope(statements: readonly Statement[], index: number): Scope {
 	const preceding: Statement[] = [];
 	let closed = 0;
 	for (let i = index - 1; i >= 0; i--) {
 		const statement = statements[i];
-		if (statement.keyword === 'ENDPROC' || statement.keyword === 'ENDINLINECODE') {
+		if (closesScope(statement)) {
 			closed++;
-		} else if (statement.keyword === 'PROCEDURE' || statement.keyword === 'BEGININLINECODE') {
+		} else if (opensScope(statement)) {
 			if (closed === 0) {
-				return { opener: statement, preceding };
+				return { opener: statement, preceding, end: endOfScope(statements, index) };
 			}
 			closed--;
 		} else if (closed === 0) {
 			preceding.unshift(statement);
 		}
 	}
-	return { opener: undefined, preceding };
+	return { opener: undefined, preceding, end: Infinity };
+}
+
+function opensScope(statement: Statement): boolean {
+	return statement.keyword === 'PROCEDURE' || statement.keyword === 'BEGININLINECODE';
+}
+
+function closesScope(statement: Statement): boolean {
+	return statement.keyword === 'ENDPROC' || statement.keyword === 'ENDINLINECODE';
+}
+
+/** Start of the keyword that closes the block around the statement at `index`. */
+function endOfScope(statements: readonly Statement[], index: number): number {
+	let open = 0;
+	for (const statement of statements.slice(index + 1)) {
+		if (opensScope(statement)) {
+			open++;
+		} else if (closesScope(statement) && open-- === 0) {
+			return statement.start;
+		}
+	}
+	return Infinity;
 }
 
 /** After a value `[` is a subscript; anywhere else it opens a string. */

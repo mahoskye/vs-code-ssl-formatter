@@ -215,6 +215,9 @@ function moveStatementEdit(
  * what the code does get the fix: not `:CASE`, which must follow
  * `:BEGINCASE` or another branch, nor `:WHILE`, whose condition is evaluated
  * again on every pass.
+ *
+ * No fix either when the local's name is already used in the same scope: the
+ * assignment would overwrite that variable.
  */
 function createUDObjectInClauseFix(
 	document: vscode.TextDocument,
@@ -224,10 +227,11 @@ function createUDObjectInClauseFix(
 	if (!inner?.includes(':')) {
 		return undefined;
 	}
-	const statement = statementAt(document, diagnostic)?.statement;
-	if (!statement || !startsItsLine(document, statement)) {
+	const found = statementAt(document, diagnostic);
+	if (!found || !startsItsLine(document, found.statement)) {
 		return undefined;
 	}
+	const { statement, scope } = found;
 	if (statement.keyword && !['RETURN', 'IF'].includes(statement.keyword)) {
 		return undefined;
 	}
@@ -235,6 +239,12 @@ function createUDObjectInClauseFix(
 	// Derive a local name from the property segment after the last `:`.
 	const propName = inner.split(':').pop() ?? 'aLocal';
 	const localName = `a${propName.replace(/[^A-Za-z0-9]/g, '')}`;
+	// Search the raw text: a SQL string can use a variable too, as `?aItems?`.
+	// Names ignore case, and `oRow:aItems` is a property, not the variable.
+	const scopeText = document.getText().slice(scope.opener?.start ?? 0, scope.end);
+	if (new RegExp(`(?<![\\w:])${localName}(?!\\w)`, 'i').test(scopeText)) {
+		return undefined;
+	}
 
 	const start = document.positionAt(statement.start);
 	const indent = document.lineAt(start.line).text.slice(0, start.character);

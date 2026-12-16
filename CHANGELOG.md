@@ -18,7 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     it, or in a `:BEGININLINECODE` block.
   - `udobject_array_in_clause` put its `:DECLARE` inside a SQL string that
     spans lines. It now goes above the statement that holds the string. It is
-    not offered where a statement cannot go there, as before a `:CASE`.
+    not offered where a statement cannot go there, as before a `:CASE`, or
+    when the procedure already uses the new variable's name, whose value it
+    overwrote.
   - `parameters_first` split a `:PARAMETERS` list that spans lines, and could
     move a script's list into a procedure above it. It is no longer offered
     for a second list, which it only swapped with the first.
