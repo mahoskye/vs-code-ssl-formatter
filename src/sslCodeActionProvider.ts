@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { SSL_DIAGNOSTIC_SLUGS } from './constants/diagnosticSlugs';
+import { enclosingScope, scanStatements, statementIndexAt, type Scope, type Statement, type Token } from './parsing/statements';
 
 /**
  * Lowercase slug set for O(1) "is this an LSP rule slug?" checks. Used to
@@ -117,6 +118,87 @@ function getDiagnosticCode(diagnostic: vscode.Diagnostic): string | undefined {
 	return undefined;
 }
 
+// ---- whole-statement edits -------------------------------------------------
+
+/** The statement a diagnostic starts in, with the scope around it. */
+function statementAt(
+	document: vscode.TextDocument,
+	diagnostic: vscode.Diagnostic
+): { statement: Statement; scope: Scope } | undefined {
+	const statements = scanStatements(document.getText());
+	const index = statementIndexAt(statements, document.offsetAt(diagnostic.range.start));
+	return index < 0
+		? undefined
+		: { statement: statements[index], scope: enclosingScope(statements, index) };
+}
+
+/**
+ * The names in a `:DECLARE` or `:PARAMETERS` statement, or undefined when it
+ * holds anything but `name, name, …`: a statement that lost its `;` runs on
+ * into the next one, and must not be edited as a list.
+ */
+function listedNames(statement: Statement): Token[] | undefined {
+	const list = statement.tokens.slice(1);
+	const isList = list.length % 2 === 1 &&
+		list.every((t, i) => i % 2 ? t.text === ',' : t.kind === 'word');
+	return isList ? list.filter(t => t.kind === 'word') : undefined;
+}
+
+/** Whether only whitespace precedes the statement on its first line. */
+function startsItsLine(document: vscode.TextDocument, statement: Statement): boolean {
+	const start = document.positionAt(statement.start);
+	return document.lineAt(start.line).text.slice(0, start.character).trim() === '';
+}
+
+/**
+ * The line after a statement, when the statement ends its last line; trailing
+ * comments that close on that line may follow it. Undefined when more code
+ * follows or a comment runs on, since text inserted at the start of the next
+ * line would then land in the wrong place.
+ */
+function lineAfter(document: vscode.TextDocument, statement: Statement): number | undefined {
+	const end = document.positionAt(statement.end);
+	const rest = document.lineAt(end.line).text.slice(end.character);
+	return /^(?:\s*\/\*[^;]*;)*\s*$/.test(rest) ? end.line + 1 : undefined;
+}
+
+/** The range of whole lines from `first` up to but not including `next`. */
+function wholeLines(document: vscode.TextDocument, first: number, next: number): vscode.Range {
+	if (next < document.lineCount) {
+		return new vscode.Range(new vscode.Position(first, 0), new vscode.Position(next, 0));
+	}
+	// The last line has no line break of its own: take the one before it.
+	const start = first > 0
+		? new vscode.Position(first - 1, document.lineAt(first - 1).text.length)
+		: new vscode.Position(0, 0);
+	return new vscode.Range(start, new vscode.Position(next - 1, document.lineAt(next - 1).text.length));
+}
+
+/**
+ * Moves a whole statement, through its `;` and any trailing comment, up to
+ * the start of `insertLine`. Undefined when the statement shares a line with
+ * other code or is already there.
+ */
+function moveStatementEdit(
+	document: vscode.TextDocument,
+	statement: Statement,
+	insertLine: number
+): vscode.WorkspaceEdit | undefined {
+	const first = document.positionAt(statement.start).line;
+	const next = lineAfter(document, statement);
+	if (next === undefined || !startsItsLine(document, statement) || insertLine >= first) {
+		return undefined;
+	}
+	const text = document.getText(new vscode.Range(
+		new vscode.Position(first, 0),
+		new vscode.Position(next - 1, document.lineAt(next - 1).text.length)
+	));
+	const edit = new vscode.WorkspaceEdit();
+	edit.insert(document.uri, new vscode.Position(insertLine, 0), text + '\n');
+	edit.delete(document.uri, wholeLines(document, first, next));
+	return edit;
+}
+
 // ---- udobject_array_in_clause ----------------------------------------------
 
 /**
@@ -124,18 +206,29 @@ function getDiagnosticCode(diagnostic: vscode.Diagnostic): string | undefined {
  * SSL's array expansion can't traverse a UDObject property reference and
  * raises "The current array has more than 1 dimmension." at runtime.
  *
- * Fix: extract the property to a local variable on the line above and
- * rewrite the placeholder. The diagnostic's range covers the placeholder
- * including the surrounding `?`s; its message embeds the property reference
- * in the form `'?<expr>?'` which we parse out for the rewrite.
+ * Fix: extract the property to a local variable above the statement that
+ * holds the string and rewrite the placeholder. The string may span lines, so
+ * the placeholder's own line can be inside it. The diagnostic's range covers
+ * the placeholder including the surrounding `?`s.
+ *
+ * Only statements that can have others inserted before them without changing
+ * what the code does get the fix: not `:CASE`, which must follow
+ * `:BEGINCASE` or another branch, nor `:WHILE`, whose condition is evaluated
+ * again on every pass.
  */
 function createUDObjectInClauseFix(
 	document: vscode.TextDocument,
 	diagnostic: vscode.Diagnostic
 ): vscode.CodeAction | undefined {
-	const placeholder = document.getText(diagnostic.range);
-	const inner = placeholder.replace(/^\?+|\?+$/g, '');
-	if (!inner.includes(':')) {
+	const inner = /^\?([^?]+)\?$/.exec(document.getText(diagnostic.range))?.[1];
+	if (!inner?.includes(':')) {
+		return undefined;
+	}
+	const statement = statementAt(document, diagnostic)?.statement;
+	if (!statement || !startsItsLine(document, statement)) {
+		return undefined;
+	}
+	if (statement.keyword && !['RETURN', 'IF'].includes(statement.keyword)) {
 		return undefined;
 	}
 
@@ -143,10 +236,8 @@ function createUDObjectInClauseFix(
 	const propName = inner.split(':').pop() ?? 'aLocal';
 	const localName = `a${propName.replace(/[^A-Za-z0-9]/g, '')}`;
 
-	const insertLine = diagnostic.range.start.line;
-	const lineText = document.lineAt(insertLine).text;
-	const indentMatch = lineText.match(/^(\s*)/);
-	const indent = indentMatch ? indentMatch[1] : '';
+	const start = document.positionAt(statement.start);
+	const indent = document.lineAt(start.line).text.slice(0, start.character);
 
 	const declaration = `${indent}:DECLARE ${localName};\n${indent}${localName} := ${inner};\n`;
 
@@ -157,7 +248,7 @@ function createUDObjectInClauseFix(
 	fix.edit = new vscode.WorkspaceEdit();
 	fix.edit.insert(
 		document.uri,
-		new vscode.Position(insertLine, 0),
+		new vscode.Position(start.line, 0),
 		declaration
 	);
 	fix.edit.replace(document.uri, diagnostic.range, `?${localName}?`);
@@ -233,89 +324,111 @@ function createCommentTerminationFix(
 
 /**
  * Re-declaring an already-declared variable with `:DECLARE` is a runtime
- * no-op. The LSP flags the duplicate declaration. Drop the entire line that
- * contains the diagnostic range, including its trailing newline so the file
- * doesn't grow stray blank lines.
+ * no-op. The server's range covers the repeated name. Remove that name and
+ * its comma, or the whole statement when it declares nothing else.
+ *
+ * No fix for:
+ * - a name in a `:PARAMETERS` list: removing it changes the call signature
+ * - a list with comments in it, which describe names we cannot match them to
+ * - a `:BEGININLINECODE` block: the server compares its names with those of
+ *   the script around it, so the "repeat" can be the block's only declaration
  */
 function createRedeclareIsNoopFix(
 	document: vscode.TextDocument,
 	diagnostic: vscode.Diagnostic
 ): vscode.CodeAction | undefined {
-	const line = diagnostic.range.start.line;
-	if (line >= document.lineCount) {
+	const found = statementAt(document, diagnostic);
+	if (!found || found.scope.opener?.keyword === 'BEGININLINECODE') {
 		return undefined;
 	}
-	const removeRange = new vscode.Range(
-		new vscode.Position(line, 0),
-		new vscode.Position(Math.min(line + 1, document.lineCount), 0)
-	);
+	const { statement } = found;
+	if (statement.keyword !== 'DECLARE' || statement.hasComment) {
+		return undefined;
+	}
+	const names = listedNames(statement);
+	const offset = document.offsetAt(diagnostic.range.start);
+	const index = names?.findIndex(t => t.start === offset) ?? -1;
+	if (!names || index < 0) {
+		return undefined;
+	}
+
+	let range: vscode.Range;
+	if (names.length === 1) {
+		range = statementRemovalRange(document, statement);
+	} else if (index === 0) {
+		range = new vscode.Range(document.positionAt(names[0].start), document.positionAt(names[1].start));
+	} else {
+		range = new vscode.Range(document.positionAt(names[index - 1].end), document.positionAt(names[index].end));
+	}
+
 	const fix = new vscode.CodeAction(
-		'Remove redundant :DECLARE',
+		names.length === 1
+			? 'Remove redundant :DECLARE'
+			: `Remove '${names[index].text}' from :DECLARE`,
 		vscode.CodeActionKind.QuickFix
 	);
 	fix.edit = new vscode.WorkspaceEdit();
-	fix.edit.delete(document.uri, removeRange);
+	fix.edit.delete(document.uri, range);
 	fix.diagnostics = [diagnostic];
 	fix.isPreferred = true;
 	return fix;
+}
+
+/**
+ * What to delete to remove a statement: its whole lines when it is alone on
+ * them, otherwise only its own text, so neighbouring code and comments stay.
+ */
+function statementRemovalRange(document: vscode.TextDocument, statement: Statement): vscode.Range {
+	const start = document.positionAt(statement.start);
+	const end = document.positionAt(statement.end);
+	const rest = document.lineAt(end.line).text.slice(end.character);
+	if (rest.trim() === '' && startsItsLine(document, statement)) {
+		return wholeLines(document, start.line, end.line + 1);
+	}
+	const spaces = rest.length - rest.trimStart().length;
+	return new vscode.Range(start, new vscode.Position(end.line, end.character + spaces));
 }
 
 // ---- parameters_first ------------------------------------------------------
 
 /**
  * SSL requires `:PARAMETERS` to appear before any other statement in a
- * procedure body (or at the top of a script). The LSP flags the
- * out-of-place `:PARAMETERS` line. We move that whole line up to the
- * position immediately after the enclosing `:PROCEDURE` line, or to line 0
- * if the document is a script.
+ * procedure or inline-code body, or at the top of a script. The server's
+ * range covers the out-of-place keyword. Move the whole statement, which may
+ * span lines, to just after the line that opens the enclosing block, or to
+ * line 0 in a script.
+ *
+ * No fix when the scope already has a `:PARAMETERS`: the two lists would only
+ * swap places, which reorders the arguments and leaves the error.
  */
 function createParametersFirstFix(
 	document: vscode.TextDocument,
 	diagnostic: vscode.Diagnostic
 ): vscode.CodeAction | undefined {
-	const targetLine = diagnostic.range.start.line;
-	if (targetLine >= document.lineCount) {
+	const found = statementAt(document, diagnostic);
+	if (found?.statement.keyword !== 'PARAMETERS' || !listedNames(found.statement)) {
 		return undefined;
 	}
-	const lineText = document.lineAt(targetLine).text;
-	if (!/^\s*:PARAMETERS\b/i.test(lineText)) {
+	const { opener, preceding } = found.scope;
+	if (preceding.some(s => s.keyword === 'PARAMETERS')) {
 		return undefined;
 	}
-
-	// Find the enclosing :PROCEDURE line (walking up). If none, this is a
-	// script; insert at line 0.
-	let insertAfter = -1;
-	for (let i = targetLine - 1; i >= 0; i--) {
-		if (/^\s*:PROCEDURE\b/i.test(document.lineAt(i).text)) {
-			insertAfter = i;
-			break;
-		}
-	}
-	const insertLine = insertAfter + 1; // 0 for scripts, line-after-:PROCEDURE otherwise
-	if (insertLine === targetLine) {
-		// Already adjacent — nothing to do.
+	const insertLine = opener ? lineAfter(document, opener) : 0;
+	if (insertLine === undefined) {
 		return undefined;
 	}
-
-	// Build edit: insert the :PARAMETERS line at insertLine, then delete the
-	// original. Using a single WorkspaceEdit, edits are applied as a unit
-	// without offset-shifting between insert and delete because each edit
-	// targets disjoint ranges (the insert is a zero-width position).
-	const lineTextWithNewline = lineText + '\n';
-	const deleteRange = new vscode.Range(
-		new vscode.Position(targetLine, 0),
-		new vscode.Position(Math.min(targetLine + 1, document.lineCount), 0)
-	);
+	const edit = moveStatementEdit(document, found.statement, insertLine);
+	if (!edit) {
+		return undefined;
+	}
 
 	const fix = new vscode.CodeAction(
-		insertAfter >= 0
-			? "Move ':PARAMETERS' immediately after ':PROCEDURE'"
+		opener
+			? `Move ':PARAMETERS' immediately after ':${opener.keyword}'`
 			: "Move ':PARAMETERS' to top of script",
 		vscode.CodeActionKind.QuickFix
 	);
-	fix.edit = new vscode.WorkspaceEdit();
-	fix.edit.insert(document.uri, new vscode.Position(insertLine, 0), lineTextWithNewline);
-	fix.edit.delete(document.uri, deleteRange);
+	fix.edit = edit;
 	fix.diagnostics = [diagnostic];
 	fix.isPreferred = true;
 	return fix;
@@ -324,60 +437,45 @@ function createParametersFirstFix(
 // ---- default_after_parameters ----------------------------------------------
 
 /**
- * `:DEFAULT` must immediately follow `:PARAMETERS`. The LSP flags
- * out-of-place `:DEFAULT` lines. Move the flagged line to the position
- * directly after the closest preceding `:PARAMETERS` (or after the run of
- * `:DEFAULT` lines already there).
+ * `:DEFAULT` must immediately follow `:PARAMETERS`. The server's range covers
+ * the out-of-place keyword. Move the whole statement to directly after the
+ * `:PARAMETERS` of the same scope, or after the run of `:DEFAULT` statements
+ * already there. Either statement may span lines.
  */
 function createDefaultAfterParametersFix(
 	document: vscode.TextDocument,
 	diagnostic: vscode.Diagnostic
 ): vscode.CodeAction | undefined {
-	const targetLine = diagnostic.range.start.line;
-	if (targetLine >= document.lineCount) {
+	const found = statementAt(document, diagnostic);
+	if (found?.statement.keyword !== 'DEFAULT') {
 		return undefined;
 	}
-	const lineText = document.lineAt(targetLine).text;
-	if (!/^\s*:DEFAULT\b/i.test(lineText)) {
+	// A second keyword means this one lost its `;` and runs on into the next.
+	if (found.statement.tokens.slice(1).some(t => t.kind === 'keyword')) {
 		return undefined;
 	}
-
-	// Walk up to find :PARAMETERS, then walk down past any contiguous
-	// :DEFAULT lines so we insert at the END of the run.
-	let paramsLine = -1;
-	for (let i = targetLine - 1; i >= 0; i--) {
-		if (/^\s*:PARAMETERS\b/i.test(document.lineAt(i).text)) {
-			paramsLine = i;
-			break;
-		}
-	}
-	if (paramsLine === -1) {
+	const { preceding } = found.scope;
+	let last = preceding.map(s => s.keyword).lastIndexOf('PARAMETERS');
+	if (last < 0) {
 		return undefined;
 	}
-	let insertLine = paramsLine + 1;
-	while (
-		insertLine < targetLine &&
-		/^\s*:DEFAULT\b/i.test(document.lineAt(insertLine).text)
-	) {
-		insertLine++;
+	while (preceding[last + 1]?.keyword === 'DEFAULT') {
+		last++;
 	}
-	if (insertLine === targetLine) {
+	const insertLine = lineAfter(document, preceding[last]);
+	if (insertLine === undefined) {
 		return undefined;
 	}
-
-	const lineTextWithNewline = lineText + '\n';
-	const deleteRange = new vscode.Range(
-		new vscode.Position(targetLine, 0),
-		new vscode.Position(Math.min(targetLine + 1, document.lineCount), 0)
-	);
+	const edit = moveStatementEdit(document, found.statement, insertLine);
+	if (!edit) {
+		return undefined;
+	}
 
 	const fix = new vscode.CodeAction(
 		"Move ':DEFAULT' immediately after ':PARAMETERS'",
 		vscode.CodeActionKind.QuickFix
 	);
-	fix.edit = new vscode.WorkspaceEdit();
-	fix.edit.insert(document.uri, new vscode.Position(insertLine, 0), lineTextWithNewline);
-	fix.edit.delete(document.uri, deleteRange);
+	fix.edit = edit;
 	fix.diagnostics = [diagnostic];
 	fix.isPreferred = true;
 	return fix;

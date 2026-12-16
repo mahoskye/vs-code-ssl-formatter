@@ -104,7 +104,8 @@ describe('Code Actions: v1.7.0 additions', () => {
 
     it('redeclare_is_noop: deletes the duplicate :DECLARE line', async function () {
         const doc = await openDoc(`:DECLARE x;\n:DECLARE x;\nx := 1;\n`);
-        const range = new vscode.Range(1, 0, 1, doc.lineAt(1).text.length);
+        // The server's range covers the repeated name.
+        const range = new vscode.Range(1, 9, 1, 10);
         const diag = diagnostic(range, "redundant", 'redeclare_is_noop');
 
         const provider = new SSLCodeActionProvider();
@@ -472,5 +473,134 @@ describe('Code Actions: quoted :INHERIT and :INCLUDE names (#133)', () => {
                 undefined
             );
         });
+    }
+});
+
+describe('Code Actions: fixes edit whole statements, not lines', () => {
+
+    /**
+     * Runs the fix for `code` with the diagnostic on the last occurrence of
+     * `target`, the range the server reports. Returns the edited text, or
+     * undefined when no fix is offered.
+     */
+    async function applyFix(code: string, content: string, target: string): Promise<string | undefined> {
+        const doc = await vscode.workspace.openTextDocument({
+            language: 'ssl', content, fileName: `/test-${Math.random()}.ssl`
+        } as any);
+        const offset = content.lastIndexOf(target);
+        assert.ok(offset >= 0, `'${target}' should be in the sample`);
+        const range = new vscode.Range(doc.positionAt(offset), doc.positionAt(offset + target.length));
+        const diag = new vscode.Diagnostic(range, 'test', vscode.DiagnosticSeverity.Warning);
+        diag.code = code;
+        const actions = new SSLCodeActionProvider().provideCodeActions(
+            doc, range, { diagnostics: [diag], only: undefined, triggerKind: vscode.CodeActionTriggerKind.Invoke },
+            {} as vscode.CancellationToken);
+        const fix = actions.find(a => a.isPreferred);
+        if (!fix) {
+            return undefined;
+        }
+        await vscode.workspace.applyEdit(fix.edit!);
+        return doc.getText();
+    }
+
+    /** `after` is the expected text; undefined means no fix may be offered. */
+    type Case = [what: string, before: string, target: string, after: string | undefined];
+
+    const cases: Record<string, Case[]> = {
+        redeclare_is_noop: [
+            ['keeps the other names when the last repeats',
+                ':PARAMETERS nA;\n:DECLARE nTotal, nA;\nnTotal := nA;\n', 'nA;\nnT',
+                ':PARAMETERS nA;\n:DECLARE nTotal;\nnTotal := nA;\n'],
+            ['keeps the other names when the first repeats',
+                ':PARAMETERS nA;\n:DECLARE nA, nTotal;\n', 'nA, ',
+                ':PARAMETERS nA;\n:DECLARE nTotal;\n'],
+            ['keeps the other names when a middle one repeats',
+                ':PARAMETERS nA;\n:DECLARE nB, nA, nC;\n', 'nA, ',
+                ':PARAMETERS nA;\n:DECLARE nB, nC;\n'],
+            ['handles a list that spans lines',
+                ':PARAMETERS nA;\n:DECLARE nB,\n\tnA,\n\tnC;\n', 'nA,',
+                ':PARAMETERS nA;\n:DECLARE nB,\n\tnC;\n'],
+            ['removes a one-name statement that spans lines',
+                ':DECLARE nA;\n:DECLARE\n\tnA;\nnA := 1;\n', 'nA;\nnA',
+                ':DECLARE nA;\nnA := 1;\n'],
+            ['keeps code and comments on the same line',
+                ':DECLARE nA;\nnA := 1; :DECLARE nA; /* a note;\n', 'nA; /*',
+                ':DECLARE nA;\nnA := 1; /* a note;\n'],
+            ['removes the last line of a file without a final line break',
+                ':DECLARE nA;\n:DECLARE nA;', 'nA;',
+                ':DECLARE nA;'],
+            ['leaves a :PARAMETERS list alone',
+                ':DECLARE nA;\n:PARAMETERS nA, nB;\n', 'nA, nB', undefined],
+            ['leaves a list with comments in it alone',
+                ':PARAMETERS nA;\n:DECLARE nB, /* running total;\n\tnA;\n', 'nA;', undefined],
+            ['leaves an inline-code block alone, which needs its own :DECLARE',
+                ':DECLARE nA;\n:BEGININLINECODE Calc;\n:DECLARE nA;\n:ENDINLINECODE;\n', 'nA;', undefined],
+            ['leaves a statement without its semicolon alone',
+                ':DECLARE nA;\n:DECLARE nA\nnB := 1;\n', 'nA\n', undefined],
+        ],
+        udobject_array_in_clause: [
+            ['inserts above a statement whose string spans lines',
+                '\taRows := SQLExecute("\n\t\tSELECT a FROM t\n\t\tWHERE b IN (?o:Items?)\n\t");\n', '?o:Items?',
+                '\t:DECLARE aItems;\n\taItems := o:Items;\n\taRows := SQLExecute("\n\t\tSELECT a FROM t\n\t\tWHERE b IN (?aItems?)\n\t");\n'],
+            ['does so for a bracket string, which may hold quotes',
+                'aRows := SQLExecute([\nSELECT a AS "it\'s" FROM t\nWHERE b IN (?o:Items?)\n]);\n', '?o:Items?',
+                ':DECLARE aItems;\naItems := o:Items;\naRows := SQLExecute([\nSELECT a AS "it\'s" FROM t\nWHERE b IN (?aItems?)\n]);\n'],
+            ['inserts above a statement whose arguments span lines',
+                ':RETURN SQLExecute(\n\t"SELECT a FROM t WHERE b IN (?o:Items?)"\n);\n', '?o:Items?',
+                ':DECLARE aItems;\naItems := o:Items;\n:RETURN SQLExecute(\n\t"SELECT a FROM t WHERE b IN (?aItems?)"\n);\n'],
+            ['offers nothing when other code starts the line',
+                ':IF bX; aRows := SQLExecute("\nSELECT a FROM t WHERE b IN (?o:Items?)"); :ENDIF;\n', '?o:Items?', undefined],
+            ['offers nothing for a :CASE, which statements cannot precede',
+                ':BEGINCASE;\n:CASE Empty(SQLExecute("SELECT a FROM t WHERE b IN (?o:Items?)"));\n:ENDCASE;\n', '?o:Items?', undefined],
+            ['offers nothing for a :WHILE, whose condition runs again',
+                ':WHILE !Empty(SQLExecute("SELECT a FROM t WHERE b IN (?o:Items?)"));\n:ENDWHILE;\n', '?o:Items?', undefined],
+        ],
+        parameters_first: [
+            ['moves a list that spans lines, with its comments',
+                ':PROCEDURE T;\n:DECLARE nX;\n:PARAMETERS sA, /* first;\n\tsB; /* second;\nnX := 1;\n:ENDPROC;\n', ':PARAMETERS',
+                ':PROCEDURE T;\n:PARAMETERS sA, /* first;\n\tsB; /* second;\n:DECLARE nX;\nnX := 1;\n:ENDPROC;\n'],
+            ['moves a script-level list to the top, not into a finished procedure',
+                ':PROCEDURE T;\n:RETURN 1;\n:ENDPROC;\nnX := 1;\n:PARAMETERS sA;\n', ':PARAMETERS',
+                ':PARAMETERS sA;\n:PROCEDURE T;\n:RETURN 1;\n:ENDPROC;\nnX := 1;\n'],
+            ['stays inside an inline-code block',
+                ':PROCEDURE T;\n:BEGININLINECODE Calc;\nnX := 1;\n:PARAMETERS sA;\n:ENDINLINECODE;\n:ENDPROC;\n', ':PARAMETERS',
+                ':PROCEDURE T;\n:BEGININLINECODE Calc;\n:PARAMETERS sA;\nnX := 1;\n:ENDINLINECODE;\n:ENDPROC;\n'],
+            ['ignores a :PROCEDURE in a string or a region',
+                'sX := "\n:PROCEDURE No;\n";\n:REGION Text;\nit\'s\n:PROCEDURE No;\n:ENDREGION;\n:PARAMETERS sA;\n', ':PARAMETERS',
+                ':PARAMETERS sA;\nsX := "\n:PROCEDURE No;\n";\n:REGION Text;\nit\'s\n:PROCEDURE No;\n:ENDREGION;\n'],
+            ['moves the last line of a file without a final line break',
+                'nX := 1;\n:PARAMETERS sA,\n\tsB;', ':PARAMETERS',
+                ':PARAMETERS sA,\n\tsB;\nnX := 1;'],
+            ['offers nothing when code follows on the last line',
+                ':PROCEDURE T;\nnX := 1;\n:PARAMETERS sA,\n\tsB; nX := 2;\n:ENDPROC;\n', ':PARAMETERS', undefined],
+            ['offers nothing when a trailing comment runs on',
+                ':PROCEDURE T;\nnX := 1;\n:PARAMETERS sA; /* more\nbelow;\n:ENDPROC;\n', ':PARAMETERS', undefined],
+            ['offers nothing when a comment after :PROCEDURE runs on',
+                ':PROCEDURE T; /* more\nbelow;\nnX := 1;\n:PARAMETERS sA;\n:ENDPROC;\n', ':PARAMETERS', undefined],
+            ['offers nothing for a second list, which would only swap the two',
+                ':PROCEDURE T;\n:PARAMETERS sA;\n:PARAMETERS sB;\n:ENDPROC;\n', ':PARAMETERS', undefined],
+            ['offers nothing when the list lost its semicolon',
+                ':PROCEDURE T;\nnX := 1;\n:PARAMETERS sA\nnX := 2;\n:ENDPROC;\n', ':PARAMETERS', undefined],
+        ],
+        default_after_parameters: [
+            ['inserts after a :PARAMETERS list that spans lines',
+                ':PROCEDURE T;\n:PARAMETERS sA,\n\tsB;\n:DECLARE nX;\n:DEFAULT sB, "x";\n:ENDPROC;\n', ':DEFAULT',
+                ':PROCEDURE T;\n:PARAMETERS sA,\n\tsB;\n:DEFAULT sB, "x";\n:DECLARE nX;\n:ENDPROC;\n'],
+            ['moves a :DEFAULT that spans lines, after the ones already there',
+                ':PARAMETERS sA, sB;\n:DEFAULT sA,\n\t"a";\nnX := 1;\n:DEFAULT sB, "b\n;c";\n', ':DEFAULT',
+                ':PARAMETERS sA, sB;\n:DEFAULT sA,\n\t"a";\n:DEFAULT sB, "b\n;c";\nnX := 1;\n'],
+            ['offers nothing when only another procedure has :PARAMETERS',
+                ':PROCEDURE A;\n:PARAMETERS sA;\n:ENDPROC;\n:PROCEDURE B;\n:DEFAULT sA, "x";\n:ENDPROC;\n', ':DEFAULT', undefined],
+            ['offers nothing when code follows on the same line',
+                ':PARAMETERS sA;\nnX := 1;\n:DEFAULT sA, "x"; nX := 2;\n', ':DEFAULT', undefined],
+        ],
+    };
+
+    for (const [code, samples] of Object.entries(cases)) {
+        for (const [what, before, target, after] of samples) {
+            it(`${code}: ${what}`, async () => {
+                assert.strictEqual(await applyFix(code, before, target), after);
+            });
+        }
     }
 });
