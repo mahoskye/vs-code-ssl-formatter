@@ -133,11 +133,14 @@ suite('Server-provided editor features', () => {
             const doc = await vscode.workspace.openTextDocument(file);
             const editor = await vscode.window.showTextDocument(doc);
             await waitForDiagnostic(doc, 'not_preferred_operator');
-            await editor.edit(e => e.insert(new vscode.Position(0, 0), '\n'));
-            await vscode.commands.executeCommand('workbench.action.files.save');
-
-            await waitFor('the save', () => !doc.isDirty);
-            assert.ok(doc.getText().includes(':CASE nA != 1;'), doc.getText());
+            // Soon after startup VS Code can save without running its on-save
+            // actions (it never asks the server for them), so save again
+            // until they run.
+            await waitFor('Fix All to run on save', async () => {
+                await editor.edit(e => e.insert(new vscode.Position(0, 0), '\n'));
+                await vscode.commands.executeCommand('workbench.action.files.save');
+                return !doc.isDirty && doc.getText().includes(':CASE nA != 1;');
+            });
             assert.ok(!doc.getText().includes(':EXITCASE'), doc.getText());
         } finally {
             await editorConfig.update('codeActionsOnSave', undefined, vscode.ConfigurationTarget.Global);
