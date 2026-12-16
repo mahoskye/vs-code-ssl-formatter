@@ -3,7 +3,7 @@
     "type": "module",
     "displayName": "STARLIMS Scripting Language",
     "description": "Comprehensive language support for STARLIMS SSL: formatting, IntelliSense, diagnostics, and code quality tools",
-    "version": "1.26.0",
+    "version": "1.27.0",
     "engines": {
         "vscode": "^1.105.0"
     },
@@ -46,6 +46,27 @@
                 "language": "ssl",
                 "scopeName": "source.ssl",
                 "path": "./syntaxes/ssl.tmLanguage.json"
+            }
+        ],
+        "semanticTokenModifiers": [
+            {
+                "id": "public",
+                "description": "Style for SSL variables declared with :PUBLIC."
+            },
+            {
+                "id": "unknown",
+                "description": "Style for SSL variables that nothing in the file declares. A calling script may still declare them."
+            }
+        ],
+        "semanticTokenScopes": [
+            {
+                "language": "ssl",
+                "scopes": {
+                    "variable.public": [
+                        "variable.other.global.ssl",
+                        "variable.other.readwrite.ssl"
+                    ]
+                }
             }
         ],
         "configuration": {
@@ -269,6 +290,7 @@
                             "deprecated_keyword",
                             "direct_procedure_call",
                             "dollar_string_only",
+                            "doproc_args_not_array_literal",
                             "doproc_in_class",
                             "dot_property_access",
                             "empty_optional_param_array",
@@ -293,6 +315,7 @@
                             "hungarian_notation",
                             "hungarian_type_mismatch",
                             "identifier_too_long",
+                            "iif_guard_ineffective",
                             "include_early",
                             "include_in_procedure",
                             "include_quoted_target",

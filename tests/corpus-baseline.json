@@ -1,11 +1,11 @@
 {
-    "lspVersion": "0.29.0",
+    "lspVersion": "0.35.0",
     "corpus": "starlims-corpus/script-codebase",
     "corpusFiles": 10170,
     "totals": {
-        "warning": 5385,
+        "warning": 5098,
         "hint": 1721,
-        "error": 325
+        "error": 328
     },
     "codes": {
         "arithmetic_type_mismatch": {
@@ -24,7 +24,7 @@
             "warning": 1
         },
         "comment_swallows_code": {
-            "warning": 317
+            "warning": 8
         },
         "comment_termination": {
             "error": 1
@@ -68,6 +68,9 @@
         },
         "global_assignment": {
             "warning": 33
+        },
+        "iif_guard_ineffective": {
+            "warning": 22
         },
         "include_in_procedure": {
             "warning": 1
@@ -141,7 +144,7 @@
             "error": 7
         },
         "unexpected_token": {
-            "error": 12
+            "error": 15
         },
         "unknown_token": {
             "error": 72

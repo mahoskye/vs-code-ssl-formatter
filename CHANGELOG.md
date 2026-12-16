@@ -7,6 +7,124 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.27.0] - 2026-12-15
+
+Bundles **starlims-lsp v0.35.0**, with everything released since v0.29.0.
+
+**Formatted output changes: SQL inside strings is laid out differently.**
+Only its whitespace, line breaks and the casing of names change. SSL outside
+strings formats as before, except in the two cases at the end of the next
+list. To adopt the change, reformat once in a commit that contains nothing
+else, list that commit in `.git-blame-ignore-revs`, and only then format on
+save.
+
+### Formatting changes
+- **A SQL string continued with `+` keeps its closing quote on the last line
+  of its text.** This is most of the change. `"... FROM log_" + sYear` used
+  to get a line break before the quote, which put it in the middle of the
+  table name.
+- **SQL tokens stay whole.** `$`, `#` and `@` stay with the token they were
+  written against (`JOIN #tmp` no longer becomes `JOIN#tmp`), and bracketed
+  names, `=>`, `->>`, `0x1F` and the like are not split.
+- **Names keep the author's casing** after a `.` or `AS`, and in
+  `$name(...)`: the column in `t.Key` is not cased as a keyword.
+- **Queries on a temporary table** (`FROM #Work`) are formatted.
+- **Text that only looks like SQL is left alone**, such as
+  `"Delete from cart?"`.
+- **Formatting a selection** keeps the indentation of lines that close a
+  block opened above it.
+- **An unclosed bracket no longer indents the rest of the file.** A `;` now
+  closes the brackets its statement left open. Output changes only where
+  `unclosed_delimiter` is already reported.
+- **With `ssl.format.operatorSpacing` off**, `a - -b` in a code block stays
+  apart. It became `a-- b`, a decrement.
+
+### Added
+- **Fix All** (`source.fixAll`): applies every repair that keeps what the
+  script does. Run it from **Source Action...**, or on save with
+  `"editor.codeActionsOnSave": { "source.fixAll": "explicit" }`. Fixes that
+  can change behavior, such as adding `:EXITCASE;`, are never part of it.
+- **Quick fixes for more rules**: `bare_logical_operator`, `endfor_invalid`,
+  `c_style_comment_closer`, `spaced_skip_commas`,
+  `createudobject_builtin_misuse`, `doproc_in_class`,
+  `unqualified_field_read` and `unqualified_field_assignment`.
+- **Quick fix for a quoted name** in `:INHERIT "Category.Parent";`
+  (`inherit_qualified_name`) and `:INCLUDE "Category.Script";`
+  (`include_quoted_target`): removes the quotes.
+- **Expand and Shrink Selection** follow the structure of the code: an
+  expression, its statement, its block, its procedure.
+- **Semantic highlighting** for names: procedures, methods, parameters,
+  variables, properties, classes and labels. In VS Code's default themes the
+  one visible change is that a `DoProc` or `ExecFunction` target that
+  resolves takes the function color inside its string. Other themes may also
+  color parameters and methods. `variable.public` and `variable.unknown` (a
+  name nothing in the file declares) can be styled in
+  `editor.semanticTokenColorCustomizations`; the second has no color of its
+  own, because a calling script may declare the name.
+- **`doproc_args_not_array_literal` (error)**: a `DoProc` with a one-part
+  literal name whose arguments are not written as `{...}`, such as
+  `DoProc("Name", aArgs)` or `DoProc("Name",)`. It does not compile (verified
+  on STARLIMS 12). It also reports `DoProc(sName,)`, which fails when it runs.
+- **`iif_guard_ineffective` (warning)**: an `IIf` whose condition guards
+  nothing, such as `IIf(Empty(aRows), 0, aRows[1, 1])`. `IIf` evaluates both
+  values, so the read fails when the array is empty (verified on STARLIMS 12).
+- **Completion after `Me:` and `Base:`** lists the members of a class written
+  in the workspace, including what it inherits.
+
+### Changed
+- **Quick fixes and document highlights come from the server where it
+  provides them**, so no fix is listed twice. Some titles differ. What you
+  may notice:
+  - `equals_vs_strict_equals` is no longer the preferred fix: a prefix match
+    can be intended.
+  - Highlights follow scope, so a variable of the same name in another
+    procedure is no longer highlighted, and they include `?name?`
+    placeholders in SQL.
+  - *Suppress on this line* adds to a suppression comment already there, and
+    is not offered inside a multi-line string, where it would damage the text.
+- **`unexpected_token` reports more**: junk after a block keyword
+  (`:ENDIF 1;`), a malformed `:PROCEDURE` header, and a malformed declaration
+  list (`:DECLARE nA nB;`). None of these compile.
+- **`inherit_qualified_name` reports a quoted parent**, which does not
+  compile.
+- **Rename** reports an error when the new name is already in use, and
+  refuses labels, class names, module paths and region names, which other
+  code refers to by text.
+
+### Fixed
+- ***Suppress for this file* is no longer offered in data sources.** In one
+  that holds SQL, the comment made the query read as SSL and drew a run of
+  false errors. Turn a rule off with `ssl.diagnostics.rules` instead.
+- **Rename updates `?name?` placeholders in SQL**, which it left behind, and
+  no longer rewrites `.T.`, `.F.`, `.AND.`, `.OR.` or `.NOT.`.
+- **Editor features work inside a code block** (`{|x| ...}`): go to
+  definition, rename, highlights, hover and inlay hints.
+- **Hover and member completion use the variable in scope**, not one of the
+  same name in another procedure.
+- **Inlay hints name the right parameter** after a skipped argument.
+- **`comment_swallows_code` no longer reports lines commented out with
+  `/*/`**, and `unused_variable` counts a read inside a code block.
+- **Fewer false findings**: a method that shares a built-in's name is not
+  checked as the built-in, `trailing_skip_commas` leaves a `DoProc` with an
+  empty argument slot to `doproc_args_not_array_literal`, and
+  `visibility_annotation_usage` leaves a helper that only raises errors alone.
+- **Non-ASCII text in a string** (`°`, `µ`, `é`) no longer misplaces
+  signature help, hover or completion.
+- **One setting with a bad value no longer discards the others.**
+- **Closing a file clears its diagnostics**, and a workspace opened through a
+  symbolic link is indexed.
+
+### Maintenance
+- The extension's own document highlight provider is removed, as are its
+  quick fixes for the eight rules the server now fixes and its line
+  suppression (#134).
+- No server setting is new, so the `ssl.*` settings are unchanged apart from
+  the two new slugs in `ssl.diagnostics.rules`.
+- The corpus baseline is re-stamped for v0.35.0: 309 false
+  `comment_swallows_code` warnings are gone, 22 `iif_guard_ineffective`
+  warnings and 3 `unexpected_token` errors are new, and no file moves between
+  valid and invalid. Formatting stays idempotent and adds no errors.
+
 ## [1.26.0] - 2026-11-03
 
 Bundles **starlims-lsp v0.29.0**, which adds a file size limit. One new

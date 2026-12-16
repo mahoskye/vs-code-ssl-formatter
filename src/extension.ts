@@ -1,7 +1,6 @@
 import * as vscode from "vscode";
 import { SSLCodeLensProvider } from "./sslCodeLensProvider";
 import { SSLCodeActionProvider } from "./sslCodeActionProvider";
-import { SSLDocumentHighlightProvider } from "./sslDocumentHighlightProvider";
 import { SSLCallHierarchyProvider } from "./sslCallHierarchyProvider";
 import { Logger } from "./utils/logger";
 import { SSL_DOCUMENT_SELECTORS } from "./utils/documentSelectors";
@@ -17,13 +16,14 @@ import { migrateRetiredSettings } from "./utils/settingsMigration";
  *
  * The bundled starlims-lsp server provides the language features: completion,
  * hover, definition, references, symbols, folding, signature help, rename,
- * inlay hints, formatting and diagnostics. There is no native fallback for
+ * inlay hints, formatting, diagnostics, semantic tokens, document highlights,
+ * selection ranges and most quick fixes. There is no native fallback for
  * them (#106): a second implementation drifted from the server, and the server
  * ships for every platform the extension is packaged for. If it fails to
  * start, the user is told why and can retry. The extension adds editor
- * features the server does not offer: code actions, CodeLens, document
- * highlights, call hierarchy, the block closer, comment toggling and the
- * Format SQL commands.
+ * features the server does not offer: quick fixes for more rules, CodeLens,
+ * call hierarchy, the block closer, comment toggling and the Format SQL
+ * commands.
  * @param context The extension context provided by VS Code.
  */
 export async function activate(context: vscode.ExtensionContext) {
@@ -91,7 +91,8 @@ export async function activate(context: vscode.ExtensionContext) {
         })
     );
 
-    // Code actions for quick fixes (not provided by the server)
+    // Quick fixes and universal actions for the rules the server has no fix
+    // for; VS Code shows them together with the server's own code actions.
     context.subscriptions.push(
         vscode.languages.registerCodeActionsProvider("ssl", new SSLCodeActionProvider(), {
             providedCodeActionKinds: SSLCodeActionProvider.providedCodeActionKinds
@@ -107,11 +108,6 @@ export async function activate(context: vscode.ExtensionContext) {
         vscode.workspace.onDidChangeTextDocument(() => {
             codeLensProvider.refresh();
         })
-    );
-
-    // Symbol occurrence highlighting (not provided by the server)
-    context.subscriptions.push(
-        vscode.languages.registerDocumentHighlightProvider(documentSelector, new SSLDocumentHighlightProvider())
     );
 
     // Procedure call hierarchy (not provided by the server)

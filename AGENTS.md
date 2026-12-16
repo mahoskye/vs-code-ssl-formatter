@@ -16,13 +16,12 @@ features the server does not provide:
 
 | From the server (`server/`, started by `src/lspClient.ts`) | From the extension (`src/`) |
 | --- | --- |
-| Completion, hover, signature help, inlay hints | Code actions: rule fixes and Suppress / Show docs (`sslCodeActionProvider.ts`) |
+| Completion, hover, signature help, inlay hints | Code actions for rules the server has no fix for, Suppress for this file, Show docs (`sslCodeActionProvider.ts`) |
 | Definition, references, rename, document and workspace symbols, folding | CodeLens reference counts (`sslCodeLensProvider.ts`) |
-| Formatting (document and range), embedded SQL formatting | Document highlights (`sslDocumentHighlightProvider.ts`) |
-| Diagnostics, including `ssl.diagnostics.rules` overrides and suppression comments | Call hierarchy (`sslCallHierarchyProvider.ts`) |
-| | Block closer (`sslBlockCloser.ts`), comment toggling (`sslCommentController.ts`) |
-| | Format SQL commands (`commands/formatSql.ts`, `formatting/`) |
-| | Status bar (`sslStatusBar.ts`), retired-setting migration (`utils/settingsMigration.ts`) |
+| Formatting (document and range), embedded SQL formatting | Call hierarchy (`sslCallHierarchyProvider.ts`) |
+| Diagnostics, including `ssl.diagnostics.rules` overrides and suppression comments | Block closer (`sslBlockCloser.ts`), comment toggling (`sslCommentController.ts`) |
+| Quick fixes, Fix All, line suppression | Format SQL commands (`commands/formatSql.ts`, `formatting/`) |
+| Document highlights, selection ranges, semantic tokens | Status bar (`sslStatusBar.ts`), retired-setting migration (`utils/settingsMigration.ts`) |
 
 Syntax highlighting comes from `syntaxes/ssl.tmLanguage.json`, a synced copy of
 ssl-style-guide's canonical TextMate grammar.
@@ -41,6 +40,9 @@ ssl-style-guide's canonical TextMate grammar.
   `ssl-style-guide/ssl.tmLanguage.updated.json` in
   [ssl-style-guide](https://github.com/mahoskye/ssl-style-guide), then run
   `npm run sync:grammar`. CI (`npm run check:grammar`) fails on a hand edit.
+- **One quick fix per rule** (#134). When a server release adds a fix, remove
+  the extension's for that rule. Do not offer here what the server refuses on
+  purpose, such as suppression comments in a SQL data source.
 - **The server owns diagnostics.** It applies `ssl.diagnostics.rules` and
   suppression comments; the client only forwards settings (#107). Settings
   reach the server only as the tree `getSSLConfiguration()` builds.
