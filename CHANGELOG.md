@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.27.1] - 2026-12-16
+
+Repairs quick fixes that could damage code. 1.27.0 did not reach the
+Marketplace, so an update from there brings both versions: read
+**Formatting changes** under 1.27.0 first, because SQL inside strings is laid
+out differently.
+
 ### Fixed
 - **Four quick fixes could damage code**, and Auto Fix applied them without
   asking. They now edit whole statements instead of lines, and are not
@@ -27,7 +34,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `default_after_parameters` had the same faults with lists that span lines
     and with a `:PARAMETERS` in another procedure.
 
+### Maintenance
+- Releases publish through the Marketplace's Trusted Publishing instead of a
+  stored token, which had expired when 1.27.0 was released. `vsce` goes to
+  4.1.1 for this.
+
 ## [1.27.0] - 2026-12-15
+
+Released on GitHub only. The Marketplace got these changes with 1.27.1.
 
 Bundles **starlims-lsp v0.35.0**, with everything released since v0.29.0.
 

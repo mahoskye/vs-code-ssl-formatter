@@ -38,18 +38,26 @@ This directory contains automated CI/CD workflows for the SSL VS Code Extension.
   release tag does not match the `package.json` version
 - Runs lint, compile, and unit tests before publishing
 - Packages every platform target plus the universal fallback,
-  smoke-tests the linux-x64 vsix, then publishes those exact files
-  to the VS Code Marketplace (on release)
-- Creates the VSIX packages and uploads them as artifacts (on manual
-  dispatch)
+  smoke-tests the linux-x64 vsix, and uploads the packages as artifacts
+- On a release, a second job publishes those exact files to the VS Code
+  Marketplace. A manual dispatch stops after packaging.
 
 **Setup Required:**
-1. Create a Personal Access Token (PAT) for VS Code Marketplace:
-   - Go to https://dev.azure.com/
-   - Create a PAT with Marketplace > Manage permissions
-2. Add the PAT to GitHub Secrets:
-   - Go to repo Settings > Secrets and variables > Actions
-   - Create new secret: `VSCE_PAT` with your token value
+Publishing uses the Marketplace's
+[Trusted Publishing](https://code.visualstudio.com/api/working-with-extensions/publishing-extension),
+so there is no token to store or renew. The `mahoskye` publisher needs one
+policy, created at https://marketplace.visualstudio.com/manage under
+**Trusted Publishing**:
+
+| Field | Value |
+| --- | --- |
+| Repository owner | `mahoskye` |
+| Repository | `vs-code-ssl-formatter` |
+| Workflow | `publish.yml` |
+| Environment | empty |
+
+The policy names the workflow file, so renaming `publish.yml` or giving the
+publish job a GitHub environment means updating the policy too.
 
 **To Publish:**
 1. Update version in `package.json`
@@ -114,6 +122,6 @@ npm run package
 
 - CI runs on all platforms to catch platform-specific issues
 - Matrix testing ensures compatibility across Node.js versions
-- The publish workflow requires `VSCE_PAT` secret to be configured
+- The publish workflow needs the Trusted Publishing policy described above
 - All workflows use `npm ci` for faster, reproducible installs
 - Artifacts are retained for 30 days
