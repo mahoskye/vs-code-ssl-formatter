@@ -9,8 +9,8 @@ permissions:
   contents: read
 
 jobs:
-  publish:
-    name: Publish to VS Code Marketplace
+  package:
+    name: Test and package
     runs-on: ubuntu-latest
     # Pre-releases are for testing; only a full release may publish.
     if: github.event_name == 'workflow_dispatch' || github.event.release.prerelease == false
@@ -52,15 +52,44 @@ jobs:
         sudo apt-get update -qq && sudo apt-get install -y -qq xvfb
         xvfb-run --auto-servernum node scripts/smoke-vsix.mjs linux-x64
 
-    - name: Publish tested packages to VS Code Marketplace
-      if: github.event_name == 'release'
-      env:
-        VSCE_PAT: ${{ secrets.VSCE_PAT }}
-      run: npx vsce publish --packagePath dist-vsix/*.vsix
-
-    - name: Upload VSIX artifacts (manual dispatch)
-      if: github.event_name == 'workflow_dispatch'
+    - name: Upload VSIX artifacts
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
       with:
-        name: ssl-extension-manual
+        name: ssl-extension-packages
         path: 'dist-vsix/*.vsix'
+        if-no-files-found: error
+
+  # Publishing uses the Marketplace's Trusted Publishing: the publisher has a
+  # policy that names this repository and this file (publish.yml), so there is
+  # no token to store or renew. Every step of a job with `id-token: write` can
+  # ask for publishing rights, so this job only publishes what the job above
+  # built and tested, and installs vsce without running install scripts.
+  publish:
+    name: Publish to VS Code Marketplace
+    needs: package
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+    - name: Setup Node.js
+      uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+      with:
+        node-version: 22
+
+    - name: Install dependencies
+      run: npm ci --ignore-scripts
+
+    - name: Download the tested packages
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: ssl-extension-packages
+        path: dist-vsix
+
+    - name: Publish tested packages to VS Code Marketplace
+      run: npx vsce publish --oidc --packagePath dist-vsix/*.vsix

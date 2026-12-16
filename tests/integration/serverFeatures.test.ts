@@ -5,6 +5,18 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 
 /**
+ * Windows can keep a folder locked for a moment after its editor closes, so
+ * retry, and leave the folder to the system rather than fail a passing test.
+ */
+async function removeTempFolder(folder: string): Promise<void> {
+    try {
+        await fs.promises.rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    } catch (error) {
+        console.warn(`Could not remove ${folder}: ${String(error)}`);
+    }
+}
+
+/**
  * Features the server answers through standard requests (starlims-lsp v0.30.0
  * to v0.35.0), checked through the commands and settings a user reaches them
  * by. The extension adds quick fixes of its own, so these also check that no
@@ -145,7 +157,7 @@ suite('Server-provided editor features', () => {
         } finally {
             await editorConfig.update('codeActionsOnSave', undefined, vscode.ConfigurationTarget.Global);
             await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
-            fs.rmSync(folder, { recursive: true, force: true });
+            await removeTempFolder(folder);
         }
     });
 
@@ -237,7 +249,7 @@ suite('Server-provided editor features', () => {
             assert.ok(!titles.some(t => t.startsWith('Suppress ')), titles.join(' | '));
         } finally {
             await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
-            fs.rmSync(folder, { recursive: true, force: true });
+            await removeTempFolder(folder);
         }
     });
 });

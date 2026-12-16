@@ -3,7 +3,7 @@
     "type": "module",
     "displayName": "STARLIMS Scripting Language",
     "description": "Comprehensive language support for STARLIMS SSL: formatting, IntelliSense, diagnostics, and code quality tools",
-    "version": "1.27.0",
+    "version": "1.27.1",
     "engines": {
         "vscode": "^1.105.0"
     },
@@ -588,7 +588,7 @@
         "@types/node": "^22.20.1",
         "@types/vscode": "^1.105.0",
         "@vscode/test-electron": "^3.1.0",
-        "@vscode/vsce": "^3.2.1",
+        "@vscode/vsce": "^4.1.1",
         "chai": "^6.3.0",
         "cross-env": "^10.1.0",
         "esbuild": "^0.28.0",

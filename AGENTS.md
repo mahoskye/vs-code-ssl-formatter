@@ -114,7 +114,9 @@ Most releases bundle a new starlims-lsp release.
 7. Tag `vX.Y.Z` on the merge commit, push it, and publish a GitHub release
    (not a pre-release). `.github/workflows/publish.yml` packages every
    platform, smoke-tests the linux-x64 package, and publishes to the
-   Marketplace; it refuses a tag that does not match `package.json`.
+   Marketplace; it refuses a tag that does not match `package.json`. It
+   publishes through a Trusted Publishing policy, not a token (see
+   `.github/workflows/README.md`).
 
 Afterwards, starlims-lsp's `docs/configuration/CONFIGURATION.md` §10.2 maps
 this extension's setting names to server keys; update it when settings change.
