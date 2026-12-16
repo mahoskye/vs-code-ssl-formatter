@@ -51,7 +51,7 @@ through the call stack and a calling script may declare the name.
 
 | Feature | Source | Notes |
 | --- | --- | --- |
-| More quick fixes, file suppression and Show docs | `sslCodeActionProvider.ts` | Only for rules the server has no fix for: VS Code lists both providers' actions, so a rule fixed in both shows twice. `tests/integration/serverFeatures.test.ts` checks this. Keyed on the rule slugs in `constants/diagnosticSlugs.ts`, which `scripts/generate-diagnostic-slugs.mjs` generates from the bundled server's tag. |
+| More quick fixes, file suppression and Show docs | `sslCodeActionProvider.ts`, `parsing/statements.ts` | Only for rules the server has no fix for: VS Code lists both providers' actions, so a rule fixed in both shows twice. `tests/integration/serverFeatures.test.ts` checks this. Fixes that move or remove code work on whole statements, not lines. Keyed on the rule slugs in `constants/diagnosticSlugs.ts`, which `scripts/generate-diagnostic-slugs.mjs` generates from the bundled server's tag. |
 | CodeLens reference counts | `sslCodeLensProvider.ts` | Counts direct references and `DoProc`/`ExecFunction` string targets in the open document. |
 | Call hierarchy | `sslCallHierarchyProvider.ts` | |
 | Block closer | `sslBlockCloser.ts` | Text-event based; inserts `:ENDIF;`, `:NEXT;` and so on after Enter on an opener. |

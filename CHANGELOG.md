@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Four quick fixes could damage code**, and Auto Fix applied them without
+  asking. They now edit whole statements instead of lines, and are not
+  offered where the edit is not safe.
+  - `redeclare_is_noop` removed the whole line, along with any other name it
+    declared. It now removes only the repeated name, and the statement when
+    nothing else is left. It is not offered on a `:PARAMETERS` list, where
+    removing a name changes the call signature, in a list with comments in
+    it, or in a `:BEGININLINECODE` block.
+  - `udobject_array_in_clause` put its `:DECLARE` inside a SQL string that
+    spans lines. It now goes above the statement that holds the string. It is
+    not offered where a statement cannot go there, as before a `:CASE`.
+  - `parameters_first` split a `:PARAMETERS` list that spans lines, and could
+    move a script's list into a procedure above it. It is no longer offered
+    for a second list, which it only swapped with the first.
+  - `default_after_parameters` had the same faults with lists that span lines
+    and with a `:PARAMETERS` in another procedure.
+
 ## [1.27.0] - 2026-12-15
 
 Bundles **starlims-lsp v0.35.0**, with everything released since v0.29.0.
