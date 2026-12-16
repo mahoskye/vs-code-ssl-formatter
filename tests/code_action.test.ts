@@ -4,124 +4,6 @@ import * as vscode from 'vscode';
 import { describe, it } from 'mocha';
 import { SSLCodeActionProvider } from '../src/sslCodeActionProvider';
 
-describe('Code Action: Convert to DoProc', () => {
-
-    it('Should offer code action for invalid direct procedure call', async function () {
-        const content = `
-:PROCEDURE TestContext;
-    MyProc(1, "abc");
-:ENDPROC;
-`;
-        const doc = await vscode.workspace.openTextDocument({ language: 'ssl', content, fileName: `/test-${Math.random()}.ssl` } as any);
-
-        // Simulate Diagnostic
-        // In a real integration test, the diagnostic provider would run.
-        // Here we can manually construct the diagnostic that the provider expects.
-        // The server reports direct_procedure_call (error tier) on the procedure name.
-
-        const range = new vscode.Range(2, 4, 2, 10); // "MyProc"
-        const diagnostic = new vscode.Diagnostic(range, "Invalid direct call", vscode.DiagnosticSeverity.Error);
-        diagnostic.code = 'direct_procedure_call';
-
-        const context: vscode.CodeActionContext = {
-            diagnostics: [diagnostic],
-            only: undefined,
-            triggerKind: vscode.CodeActionTriggerKind.Invoke
-        };
-
-        const provider = new SSLCodeActionProvider();
-        const actions = provider.provideCodeActions(doc, range, context, {} as vscode.CancellationToken);
-
-        const fix = actions.find(a => a.title.startsWith('Convert to DoProc'));
-        assert.ok(fix, 'Should find convert action');
-
-        // Apply edit
-        if (fix.edit) {
-            await vscode.workspace.applyEdit(fix.edit);
-        }
-
-        const newContent = doc.getText();
-        assert.ok(newContent.includes('DoProc("MyProc", {1, "abc"})'), 'Should replace with DoProc call');
-    });
-
-    it('Should handle calls without arguments', async function () {
-        const content = `
-:PROCEDURE TestContext;
-    MyProc();
-:ENDPROC;
-`;
-        const doc = await vscode.workspace.openTextDocument({ language: 'ssl', content, fileName: '/test2.ssl' } as any);
-
-        // "MyProc" at line 2 cols 4-10
-        const range = new vscode.Range(2, 4, 2, 10);
-        const diagnostic = new vscode.Diagnostic(range, "Invalid direct call", vscode.DiagnosticSeverity.Error);
-        diagnostic.code = 'direct_procedure_call';
-
-        const context: vscode.CodeActionContext = {
-            diagnostics: [diagnostic],
-            only: undefined,
-            triggerKind: vscode.CodeActionTriggerKind.Invoke
-        };
-
-        const provider = new SSLCodeActionProvider();
-        const actions = provider.provideCodeActions(doc, range, context, {} as vscode.CancellationToken);
-
-        const fix = actions.find(a => a.title.startsWith('Convert to DoProc'));
-        assert.ok(fix, 'Should find convert action');
-
-        if (fix.edit) {
-            await vscode.workspace.applyEdit(fix.edit);
-        }
-
-        const newContent = doc.getText();
-        assert.ok(newContent.includes('DoProc("MyProc")'), 'Should replace with DoProc("MyProc")');
-    });
-
-    it('Should not offer DoProc for the warning tier (an unknown name that may be a built-in)', async function () {
-        const content = `
-:PROCEDURE TestContext;
-    LegacyBuiltin(1);
-:ENDPROC;
-`;
-        const doc = await vscode.workspace.openTextDocument({ language: 'ssl', content, fileName: '/test3.ssl' } as any);
-        const range = new vscode.Range(2, 4, 2, 17);
-        const diagnostic = new vscode.Diagnostic(range, "Unknown callable", vscode.DiagnosticSeverity.Warning);
-        diagnostic.code = 'direct_procedure_call';
-
-        const provider = new SSLCodeActionProvider();
-        const actions = provider.provideCodeActions(doc, range, {
-            diagnostics: [diagnostic],
-            only: undefined,
-            triggerKind: vscode.CodeActionTriggerKind.Invoke
-        }, {} as vscode.CancellationToken);
-
-        assert.strictEqual(actions.find(a => a.title.startsWith('Convert to DoProc')), undefined);
-    });
-
-    it('Should use the identifier at the diagnostic start even when the range is wider', async function () {
-        const content = `
-:PROCEDURE TestContext;
-    MyProc(2);
-:ENDPROC;
-`;
-        const doc = await vscode.workspace.openTextDocument({ language: 'ssl', content, fileName: '/test4.ssl' } as any);
-        const range = new vscode.Range(2, 4, 2, 14); // the whole call
-        const diagnostic = new vscode.Diagnostic(range, "Direct call", vscode.DiagnosticSeverity.Error);
-        diagnostic.code = 'direct_procedure_call';
-
-        const provider = new SSLCodeActionProvider();
-        const actions = provider.provideCodeActions(doc, range, {
-            diagnostics: [diagnostic],
-            only: undefined,
-            triggerKind: vscode.CodeActionTriggerKind.Invoke
-        }, {} as vscode.CancellationToken);
-        const fix = actions.find(a => a.title.startsWith('Convert to DoProc'));
-        assert.ok(fix, 'Should find convert action');
-        await vscode.workspace.applyEdit(fix.edit!);
-        assert.ok(doc.getText().includes('    DoProc("MyProc", {2});'), doc.getText());
-    });
-});
-
 describe('Code Actions: LSP-emitted slug codes', () => {
 
     function diagnostic(range: vscode.Range, message: string, code: string): vscode.Diagnostic {
@@ -165,76 +47,6 @@ SqlExecute("SELECT * FROM t WHERE id IN (?o:Items?)");
         assert.ok(newContent.includes('?aItems?'), 'should rewrite the placeholder');
         assert.ok(!newContent.includes('?o:Items?'), 'old placeholder should be gone');
     });
-
-    it('keyword_uppercase: uppercases the keyword token', async function () {
-        const content = `:procedure Test;
-:endproc;
-`;
-        const doc = await vscode.workspace.openTextDocument({ language: 'ssl', content, fileName: `/test-${Math.random()}.ssl` } as any);
-        const range = new vscode.Range(0, 1, 0, 10); // "procedure"
-        const diag = diagnostic(range, 'Keywords must be uppercase', 'keyword_uppercase');
-
-        const provider = new SSLCodeActionProvider();
-        const actions = provider.provideCodeActions(doc, range, context(diag), {} as vscode.CancellationToken);
-
-        const fix = actions.find(a => a.title.startsWith('Uppercase keyword'));
-        assert.ok(fix, 'expected an uppercase-keyword code action');
-        await vscode.workspace.applyEdit(fix.edit!);
-        assert.ok(doc.getText().includes(':PROCEDURE'));
-    });
-
-    it('not_preferred_operator: <> is replaced with !=', async function () {
-        const content = `:PROCEDURE T;
-:IF nA <> nB;
-:ENDIF;
-:ENDPROC;
-`;
-        const doc = await vscode.workspace.openTextDocument({ language: 'ssl', content, fileName: `/test-${Math.random()}.ssl` } as any);
-        const lineText = doc.lineAt(1).text;
-        const start = lineText.indexOf('<>');
-        const range = new vscode.Range(1, start, 1, start + 2);
-        const diag = diagnostic(range, "Use '!=' instead of '<>'", 'not_preferred_operator');
-
-        const provider = new SSLCodeActionProvider();
-        const actions = provider.provideCodeActions(doc, range, context(diag), {} as vscode.CancellationToken);
-
-        const fix = actions.find(a => a.title.includes("'<>'") && a.title.includes("'!='"));
-        assert.ok(fix, 'expected a replace-operator code action');
-        await vscode.workspace.applyEdit(fix.edit!);
-        const text = doc.getText();
-        assert.ok(text.includes('nA != nB'));
-        assert.ok(!text.includes('<>'));
-    });
-
-    it('prefer_exitcase: inserts :EXITCASE; before next :CASE', async function () {
-        const content = `:PROCEDURE T;
-:BEGINCASE;
-:CASE x = 1;
-nY := 1;
-:CASE x = 2;
-nY := 2;
-:ENDCASE;
-:ENDPROC;
-`;
-        const doc = await vscode.workspace.openTextDocument({ language: 'ssl', content, fileName: `/test-${Math.random()}.ssl` } as any);
-        // Diagnostic on the first :CASE (line 2)
-        const range = new vscode.Range(2, 0, 2, 5);
-        const diag = diagnostic(range, ":CASE block should end with ':EXITCASE;'", 'prefer_exitcase');
-
-        const provider = new SSLCodeActionProvider();
-        const actions = provider.provideCodeActions(doc, range, context(diag), {} as vscode.CancellationToken);
-
-        const fix = actions.find(a => a.title.startsWith("Insert ':EXITCASE;'"));
-        assert.ok(fix, 'expected an insert-EXITCASE code action');
-        await vscode.workspace.applyEdit(fix.edit!);
-        const text = doc.getText();
-        // :EXITCASE; must appear between the first body and the second :CASE.
-        const idxFirstBody = text.indexOf('nY := 1');
-        const idxExitCase = text.indexOf(':EXITCASE;');
-        const idxSecondCase = text.indexOf(':CASE x = 2');
-        assert.ok(idxFirstBody >= 0 && idxExitCase > idxFirstBody && idxSecondCase > idxExitCase,
-            ':EXITCASE; should be between body and next :CASE');
-    });
 });
 
 describe('Code Actions: v1.7.0 additions', () => {
@@ -260,38 +72,6 @@ describe('Code Actions: v1.7.0 additions', () => {
             fileName: `/test-${Math.random()}.ssl`
         } as any);
     }
-
-    it('class_instantiation_curly: rewrites Foo(args) to Foo{args}', async function () {
-        const doc = await openDoc(`x := Email("a@b");\n`);
-        const lineText = doc.lineAt(0).text;
-        const start = lineText.indexOf('Email');
-        const end = lineText.indexOf(')') + 1;
-        const range = new vscode.Range(0, start, 0, end);
-        const diag = diagnostic(range, "use curly", 'class_instantiation_curly');
-
-        const provider = new SSLCodeActionProvider();
-        const actions = provider.provideCodeActions(doc, range, context(diag), {} as vscode.CancellationToken);
-        const fix = actions.find(a => a.title.startsWith('Use curly'));
-        assert.ok(fix, 'expected curly-brace fix');
-        await vscode.workspace.applyEdit(fix.edit!);
-        assert.ok(doc.getText().includes('Email{"a@b"}'));
-    });
-
-    it('dot_property_access: replaces dot with colon', async function () {
-        const doc = await openDoc(`x := obj.prop;\n`);
-        const lineText = doc.lineAt(0).text;
-        const start = lineText.indexOf('obj.prop');
-        const range = new vscode.Range(0, start, 0, start + 'obj.prop'.length);
-        const diag = diagnostic(range, "use colon", 'dot_property_access');
-
-        const provider = new SSLCodeActionProvider();
-        const actions = provider.provideCodeActions(doc, range, context(diag), {} as vscode.CancellationToken);
-        const fix = actions.find(a => a.title.includes("'.'"));
-        assert.ok(fix, 'expected dot-to-colon fix');
-        await vscode.workspace.applyEdit(fix.edit!);
-        assert.ok(doc.getText().includes('obj:prop'));
-        assert.ok(!doc.getText().includes('obj.prop'));
-    });
 
     it('step_spacing: inserts a single space before :STEP', async function () {
         const doc = await openDoc(`:FOR i := 1 :TO 10:STEP 2;\n:NEXT;\n`);
@@ -338,21 +118,6 @@ describe('Code Actions: v1.7.0 additions', () => {
         assert.strictEqual(declareCount, 1);
     });
 
-    it('equals_vs_strict_equals: replaces single = with ==', async function () {
-        const doc = await openDoc(`:IF s = "x";\n:ENDIF;\n`);
-        const lineText = doc.lineAt(0).text;
-        const eqIdx = lineText.indexOf('=', lineText.indexOf('s'));
-        const range = new vscode.Range(0, eqIdx, 0, eqIdx + 1);
-        const diag = diagnostic(range, "use strict equals", 'equals_vs_strict_equals');
-
-        const provider = new SSLCodeActionProvider();
-        const actions = provider.provideCodeActions(doc, range, context(diag), {} as vscode.CancellationToken);
-        const fix = actions.find(a => a.title.includes("'=='"));
-        assert.ok(fix, 'expected strict-equals fix');
-        await vscode.workspace.applyEdit(fix.edit!);
-        assert.ok(doc.getText().includes('s == "x"'));
-    });
-
     it('parameters_first: moves :PARAMETERS up after :PROCEDURE', async function () {
         const doc = await openDoc(`:PROCEDURE T;\nnLocal := 1;\n:PARAMETERS sFoo;\n:ENDPROC;\n`);
         const range = new vscode.Range(2, 0, 2, doc.lineAt(2).text.length);
@@ -383,22 +148,6 @@ describe('Code Actions: v1.7.0 additions', () => {
         const paramsIdx = lines.findIndex(l => /^:PARAMETERS/.test(l));
         const defaultIdx = lines.findIndex(l => /^:DEFAULT/.test(l));
         assert.strictEqual(defaultIdx, paramsIdx + 1, ':DEFAULT should be directly after :PARAMETERS');
-    });
-
-    it('universal: suppress on this line inserts @ssl-disable-next-line', async function () {
-        const doc = await openDoc(`:PROCEDURE T;\n\tnLocal := 1;\n:ENDPROC;\n`);
-        const range = new vscode.Range(1, 1, 1, 7);
-        const diag = diagnostic(range, "synthetic", 'parameters_first');
-
-        const provider = new SSLCodeActionProvider();
-        const actions = provider.provideCodeActions(doc, range, context(diag), {} as vscode.CancellationToken);
-        const fix = actions.find(a => a.title.startsWith("Suppress 'parameters_first' on this line"));
-        assert.ok(fix, 'expected line-suppress action');
-        await vscode.workspace.applyEdit(fix.edit!);
-        const text = doc.getText();
-        // The directive is inserted on its own line above the diagnostic line,
-        // with no closing */ (an SSL comment ends at its ;).
-        assert.strictEqual(text, `:PROCEDURE T;\n\t/* @ssl-disable-next-line parameters_first;\n\tnLocal := 1;\n:ENDPROC;\n`);
     });
 
     it('universal: suppress for this file inserts @ssl-disable at top', async function () {
@@ -530,36 +279,6 @@ describe('Code Actions: v1.19.0 additions (LSP v0.18.0 rules)', () => {
         } as any);
     }
 
-    it('trailing_skip_commas: deletes the trailing comma run', async function () {
-        const doc = await openDoc(`Foo(a,,);\n`);
-        const lineText = doc.lineAt(0).text;
-        const start = lineText.indexOf(',,');
-        const range = new vscode.Range(0, start, 0, start + 2);
-        const diag = diagnostic(range, 'trailing skipped arguments', 'trailing_skip_commas');
-
-        const provider = new SSLCodeActionProvider();
-        const actions = provider.provideCodeActions(doc, range, context(diag), {} as vscode.CancellationToken);
-        const fix = actions.find(a => a.title === 'Remove trailing skipped arguments');
-        assert.ok(fix, 'expected trailing-skip-commas fix');
-        await vscode.workspace.applyEdit(fix.edit!);
-        assert.ok(doc.getText().includes('Foo(a);'), `got: ${doc.getText()}`);
-    });
-
-    it('trailing_skip_commas: handles spaced comma runs', async function () {
-        const doc = await openDoc(`Foo(a, , );\n`);
-        const lineText = doc.lineAt(0).text;
-        const start = lineText.indexOf(', ,');
-        const range = new vscode.Range(0, start, 0, start + 3);
-        const diag = diagnostic(range, 'trailing skipped arguments', 'trailing_skip_commas');
-
-        const provider = new SSLCodeActionProvider();
-        const actions = provider.provideCodeActions(doc, range, context(diag), {} as vscode.CancellationToken);
-        const fix = actions.find(a => a.title === 'Remove trailing skipped arguments');
-        assert.ok(fix, 'expected trailing-skip-commas fix');
-        await vscode.workspace.applyEdit(fix.edit!);
-        assert.ok(doc.getText().includes('Foo(a );'), `got: ${doc.getText()}`);
-    });
-
     it('exitcase_after_return: removes a whole-line :EXITCASE;', async function () {
         const doc = await openDoc(`:BEGINCASE;\n:CASE x = 1;\n\t:RETURN 1;\n\t:EXITCASE;\n:ENDCASE;\n`);
         const lineText = doc.lineAt(3).text;
@@ -637,4 +356,121 @@ describe('Code Actions: v1.19.0 additions (LSP v0.18.0 rules)', () => {
         const fix = actions.find(a => a.title.startsWith('Replace with'));
         assert.ok(!fix, `expected no rewrite; got: ${fix?.title}`);
     });
+});
+
+describe('Code Actions: left to the server (LSP v0.35.0, #134)', () => {
+
+    function diagnostic(range: vscode.Range, message: string, code: string): vscode.Diagnostic {
+        const d = new vscode.Diagnostic(range, message, vscode.DiagnosticSeverity.Error);
+        d.code = code;
+        return d;
+    }
+
+    async function actionsFor(
+        content: string, target: string, code: string, fileName = `/test-${Math.random()}.ssl`
+    ): Promise<{ doc: vscode.TextDocument, actions: vscode.CodeAction[] }> {
+        const doc = await vscode.workspace.openTextDocument({ language: 'ssl', content, fileName } as any);
+        const offset = content.indexOf(target);
+        assert.ok(offset >= 0, `'${target}' should be in the sample`);
+        const line = content.slice(0, offset).split('\n').length - 1;
+        const column = offset - (content.lastIndexOf('\n', offset - 1) + 1);
+        const range = new vscode.Range(line, column, line, column + target.length);
+        const context: vscode.CodeActionContext = {
+            diagnostics: [diagnostic(range, 'synthetic', code)],
+            only: undefined,
+            triggerKind: vscode.CodeActionTriggerKind.Invoke
+        };
+        const actions = new SSLCodeActionProvider()
+            .provideCodeActions(doc, range, context, {} as vscode.CancellationToken);
+        return { doc, actions };
+    }
+
+    // Each of these has a fix in the server, so one here would show twice.
+    const serverFixes: [code: string, content: string, target: string][] = [
+        ['keyword_uppercase', ':if .T.;\n:ENDIF;\n', ':if'],
+        ['not_preferred_operator', 'bDone := nA <> nB;\n', '<>'],
+        ['prefer_exitcase', ':BEGINCASE;\n:CASE nA == 1;\n\tnB := 1;\n:ENDCASE;\n', ':CASE'],
+        ['class_instantiation_curly', 'oMail := Email("a");\n', 'Email("a")'],
+        ['dot_property_access', 'nA := oRow.Total;\n', '.'],
+        ['equals_vs_strict_equals', 'bSame := sA = sB;\n', '= sB'],
+        ['trailing_skip_commas', 'Tally(nA,,);\n', ',,'],
+        ['direct_procedure_call', 'Tally(nA);\n', 'Tally'],
+    ];
+    for (const [code, content, target] of serverFixes) {
+        it(`${code}: offers only the file suppression`, async function () {
+            const { actions } = await actionsFor(content, target, code);
+            assert.deepStrictEqual(
+                actions.filter(a => a.edit).map(a => a.title),
+                [`Suppress '${code}' for this file`]
+            );
+        });
+    }
+
+    for (const code of ['script_size_ceiling', 'script_size_review', 'internal_error']) {
+        it(`${code}: gets no file suppression`, async function () {
+            const { actions } = await actionsFor('nA := 1;\n', 'nA', code);
+            assert.deepStrictEqual(actions.map(a => a.title), []);
+        });
+    }
+
+    for (const name of ['/query.ds', '/query.DS', '/query.ds.txt']) {
+        it(`no file suppression in a data source (${name})`, async function () {
+            // An SSL comment on top would make the query read as SSL.
+            const { actions } = await actionsFor('SELECT nA FROM items;\n', ';', 'datasource_sql_semicolon', name);
+            assert.deepStrictEqual(actions.map(a => a.title), []);
+        });
+    }
+});
+
+describe('Code Actions: quoted :INHERIT and :INCLUDE names (#133)', () => {
+
+    async function unquote(content: string, target: string, code: string) {
+        const doc = await vscode.workspace.openTextDocument({
+            language: 'ssl', content, fileName: `/test-${Math.random()}.ssl`
+        } as any);
+        const start = content.indexOf(target);
+        const range = new vscode.Range(0, start, 0, start + target.length);
+        const diag = new vscode.Diagnostic(range, 'synthetic', vscode.DiagnosticSeverity.Error);
+        diag.code = code;
+        const actions = new SSLCodeActionProvider().provideCodeActions(
+            doc, range,
+            { diagnostics: [diag], only: undefined, triggerKind: vscode.CodeActionTriggerKind.Invoke },
+            {} as vscode.CancellationToken
+        );
+        const fix = actions.find(a => a.title.startsWith('Remove the quotes'));
+        if (fix) {
+            assert.strictEqual(fix.isPreferred, true);
+            await vscode.workspace.applyEdit(fix.edit!);
+        }
+        return fix ? doc.getText() : undefined;
+    }
+
+    for (const quoted of ['"Samples.Parent"', "'Samples.Parent'", '[Samples.Parent]', '" Samples.Parent "']) {
+        it(`:INHERIT ${quoted} becomes a name`, async function () {
+            assert.strictEqual(
+                await unquote(`:INHERIT ${quoted};\n`, quoted, 'inherit_qualified_name'),
+                ':INHERIT Samples.Parent;\n'
+            );
+        });
+    }
+
+    it(':INCLUDE takes a name with or without a category', async function () {
+        assert.strictEqual(
+            await unquote(':INCLUDE "Samples.Helpers";\n', '"Samples.Helpers"', 'include_quoted_target'),
+            ':INCLUDE Samples.Helpers;\n'
+        );
+        assert.strictEqual(
+            await unquote(':INCLUDE "Helpers";\n', '"Helpers"', 'include_quoted_target'),
+            ':INCLUDE Helpers;\n'
+        );
+    });
+
+    for (const target of ['Parent', '"Parent"', '"Samples:Parent"', '"Samples."', '""']) {
+        it(`:INHERIT ${target} gets no fix, since the result would not compile`, async function () {
+            assert.strictEqual(
+                await unquote(`:INHERIT ${target};\n`, target, 'inherit_qualified_name'),
+                undefined
+            );
+        });
+    }
 });

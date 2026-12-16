@@ -12,8 +12,8 @@ The language features come from the bundled
 [starlims-lsp](https://github.com/mahoskye/starlims-lsp) language server, which
 models SSL as the [SSL reference](https://github.com/mahoskye/starlims-ssl-reference)
 documents it: written for STARLIMS 11, verified on STARLIMS 12. The extension
-adds editor features on top: quick fixes, CodeLens, highlights, call hierarchy,
-the block closer and the Format SQL commands.
+adds editor features on top: more quick fixes, CodeLens, call hierarchy, the
+block closer and the Format SQL commands.
 
 See [CHANGELOG.md](CHANGELOG.md) for release history.
 
@@ -41,46 +41,58 @@ then run **Extensions: Install from VSIX...** from the Command Palette.
   classes, and your own procedures. Hover renders the SSL reference, including
   documented exceptions, caveats and do/don't guidance.
 - **Navigation**: Go to Definition (including `DoProc`/`ExecFunction` targets
-  across the workspace), Find All References, Rename, document and workspace
-  symbols, and folding.
+  across the workspace), Find All References, Rename, document highlights,
+  document and workspace symbols, and folding.
+- **Expand and Shrink Selection** by SSL structure.
+- **Semantic highlighting** of names, on top of the grammar. See
+  [Semantic colors](#semantic-colors).
 - **Inlay hints** with parameter names.
 - **Formatting** of the document or a selection, including SQL embedded in
   strings. The formatter writes SSL keywords in uppercase.
 - **Diagnostics**: syntax errors, run-time pitfalls verified on STARLIMS 12, and
   style-guide rules, each with a stable rule slug.
+- **Quick fixes** (`Ctrl+.`) for many of those rules, among them
+  `keyword_uppercase`, `not_preferred_operator`, `dot_property_access`,
+  `class_instantiation_curly`, `direct_procedure_call`, `doproc_in_class`,
+  `equals_vs_strict_equals` and `prefer_exitcase`.
+- **Fix All** applies the fixes that keep what the script does. Use
+  **Source Action...**, or run it on save:
+
+  ```jsonc
+  "[ssl]": { "editor.codeActionsOnSave": { "source.fixAll": "explicit" } }
+  ```
+
+  Fixes that can change behavior, such as `prefer_exitcase`, are only offered
+  one at a time.
+- **Suppress on this line** for any rule: inserts
+  `/* @ssl-disable-next-line <rule>;`.
 
 ### From the extension
 
 - **Syntax highlighting** from ssl-style-guide's canonical TextMate grammar,
   including SQL placeholders (`?nId?`) and ODBC escapes inside strings.
-- **Quick fixes** (`Ctrl+.`) keyed on rule slugs:
-  - `direct_procedure_call`: rewrite a call to a procedure in the same file as
-    `DoProc("Name", {args})`.
+- **More quick fixes**, for rules the server has no fix for:
   - `udobject_array_in_clause`: extract the UDObject property to a local and
     rewrite the `IN (?...?)` placeholder.
-  - `keyword_uppercase`: uppercase the keyword.
-  - `not_preferred_operator`: replace `<>` or `#` with `!=`.
-  - `prefer_exitcase`: insert `:EXITCASE;` before the next `:CASE` / `:ENDCASE`.
-  - `class_instantiation_curly`: rewrite `Foo(...)` as `Foo{...}`.
-  - `dot_property_access`: replace `.` with `:` for property access.
+  - `inherit_qualified_name` and `include_quoted_target`: remove the quotes
+    from `:INHERIT "Category.Parent";` or `:INCLUDE "Category.Script";`.
   - `step_spacing`: insert the missing space before `:STEP`.
   - `comment_termination`: append `;` to terminate a comment.
   - `redeclare_is_noop`: drop the redundant `:DECLARE` line.
-  - `equals_vs_strict_equals`: replace `=` with `==` for an exact string match.
   - `parameters_first`: move `:PARAMETERS` directly after `:PROCEDURE`.
   - `default_after_parameters`: move `:DEFAULT` to follow `:PARAMETERS`.
   - `nested_iif`: rewrite an `IIF(...)` assignment as `:IF / :ELSE / :ENDIF`
     (a **Refactor → Rewrite** action).
-  - `trailing_skip_commas`, `exitcase_after_return` and
-    `invalid_limstypeex_comparison` have fixes too.
+  - `exitcase_after_return` and `invalid_limstypeex_comparison` have fixes too.
 - **Universal actions** on any rule:
-  - *Suppress '\<rule\>' on this line* inserts `/* @ssl-disable-next-line <rule>;`.
-  - *Suppress '\<rule\>' for this file* inserts `/* @ssl-disable <rule>;` at the top.
+  - *Suppress '\<rule\>' for this file* inserts `/* @ssl-disable <rule>;` at the
+    top. It is not offered in data sources, where the comment can stop a SQL
+    query from being read as SQL.
   - *Show docs for '\<element\>'* opens the SSL reference page for the named
     function, class, keyword or operator.
 - **CodeLens** reference counts above procedures, counting `DoProc` and
   `ExecFunction` string targets.
-- **Document highlights** and **Call Hierarchy** for procedures.
+- **Call Hierarchy** for procedures.
 - **Block closer**: press Enter after `:IF cond;`, `:WHILE`, `:FOR`,
   `:BEGINCASE`, `:TRY`, `:PROCEDURE` or `:REGION` and the matching `:ENDIF;`,
   `:ENDWHILE;`, `:NEXT;`, `:ENDCASE;`, `:ENDTRY;`, `:ENDPROC;` or `:ENDREGION;`
@@ -103,6 +115,23 @@ then run **Extensions: Install from VSIX...** from the Command Palette.
 - **Info tier**: advisory observations (size reviews, idiom notes) are hidden
   unless `ssl.diagnostics.infoDiagnostics` is on or the rule is listed in
   `ssl.diagnostics.rules`.
+
+### Semantic colors
+
+Semantic highlighting follows your theme, and
+`editor.semanticHighlighting.enabled` turns it off. Two modifiers are SSL's own:
+`public` marks variables declared with `:PUBLIC`, and `unknown` marks a variable
+that nothing in the file declares. `unknown` has no color by default, because a
+calling script may declare the name. To style them:
+
+```jsonc
+"editor.semanticTokenColorCustomizations": {
+  "rules": {
+    "variable.public:ssl": { "bold": true },
+    "variable.unknown:ssl": { "underline": true }
+  }
+}
+```
 
 ## Commands
 

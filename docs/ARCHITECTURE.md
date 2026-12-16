@@ -37,17 +37,22 @@ decisions behind them are in [AGENTS.md](../AGENTS.md).
   Language Server** or **Retry** creates a fresh one.
 
 The server provides completion, hover, signature help, inlay hints,
-definition, references, rename, document and workspace symbols, folding,
-formatting and diagnostics. It applies `ssl.diagnostics.rules` and suppression
-comments itself.
+definition, references, rename, document highlights, document and workspace
+symbols, folding, selection ranges, semantic tokens, formatting, diagnostics,
+most quick fixes, Fix All and line suppression. It applies
+`ssl.diagnostics.rules` and suppression comments itself.
+
+Two semantic token modifiers are the server's own, so `package.json` describes
+them under `semanticTokenModifiers`. `semanticTokenScopes` gives `public` a
+fallback scope; `unknown` has none on purpose, because SSL resolves a variable
+through the call stack and a calling script may declare the name.
 
 ## The extension's own features
 
 | Feature | Source | Notes |
 | --- | --- | --- |
-| Quick fixes and universal actions | `sslCodeActionProvider.ts` | Keyed on the rule slugs in `constants/diagnosticSlugs.ts`, which `scripts/generate-diagnostic-slugs.mjs` generates from the bundled server's tag. |
+| More quick fixes, file suppression and Show docs | `sslCodeActionProvider.ts` | Only for rules the server has no fix for: VS Code lists both providers' actions, so a rule fixed in both shows twice. `tests/integration/serverFeatures.test.ts` checks this. Keyed on the rule slugs in `constants/diagnosticSlugs.ts`, which `scripts/generate-diagnostic-slugs.mjs` generates from the bundled server's tag. |
 | CodeLens reference counts | `sslCodeLensProvider.ts` | Counts direct references and `DoProc`/`ExecFunction` string targets in the open document. |
-| Document highlights | `sslDocumentHighlightProvider.ts` | |
 | Call hierarchy | `sslCallHierarchyProvider.ts` | |
 | Block closer | `sslBlockCloser.ts` | Text-event based; inserts `:ENDIF;`, `:NEXT;` and so on after Enter on an opener. |
 | Comment toggling | `sslCommentController.ts`, `utils/commentToggle.ts` | |

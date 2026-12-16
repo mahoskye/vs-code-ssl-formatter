@@ -9,10 +9,16 @@ import { SSL_DIAGNOSTIC_SLUGS } from './constants/diagnosticSlugs';
 const LSP_SLUG_SET = new Set<string>(SSL_DIAGNOSTIC_SLUGS as readonly string[]);
 
 /**
- * Quick-fix code actions for SSL diagnostics.
+ * Quick-fix code actions the language server does not offer.
+ *
+ * The server answers textDocument/codeAction itself since starlims-lsp
+ * v0.34.0, with quick fixes, `source.fixAll` and line suppression. A fix
+ * belongs here only while the server has none for that rule: VS Code shows
+ * the actions of both, so a rule handled in both places appears twice
+ * (#134). The server's list is in its catalog/features/code_actions.md.
  *
  * Fixes are keyed on the stable rule slugs the language server emits
- * (`udobject_array_in_clause`, `keyword_uppercase`, …), introduced in
+ * (`udobject_array_in_clause`, `nested_iif`, …), introduced in
  * starlims-lsp v0.4.0.
  *
  * Codes from `diagnostic.code` arrive as `string | number | { value }` from
@@ -41,31 +47,8 @@ export class SSLCodeActionProvider implements vscode.CodeActionProvider {
 
 			let action: vscode.CodeAction | undefined;
 			switch (code) {
-				case 'direct_procedure_call':
-					// The error tier is a call to a procedure declared in this
-					// file. The warning tier is an unknown name that may be a
-					// built-in missing from the inventory, where DoProc is wrong.
-					if (diagnostic.severity === vscode.DiagnosticSeverity.Error) {
-						action = createDoProcFix(document, diagnostic);
-					}
-					break;
 				case 'udobject_array_in_clause':
 					action = createUDObjectInClauseFix(document, diagnostic);
-					break;
-				case 'keyword_uppercase':
-					action = createKeywordUppercaseFix(document, diagnostic);
-					break;
-				case 'not_preferred_operator':
-					action = createNotPreferredOperatorFix(document, diagnostic);
-					break;
-				case 'prefer_exitcase':
-					action = createPreferExitCaseFix(document, diagnostic);
-					break;
-				case 'class_instantiation_curly':
-					action = createClassInstantiationCurlyFix(document, diagnostic);
-					break;
-				case 'dot_property_access':
-					action = createDotPropertyAccessFix(document, diagnostic);
 					break;
 				case 'step_spacing':
 					action = createStepSpacingFix(document, diagnostic);
@@ -76,20 +59,18 @@ export class SSLCodeActionProvider implements vscode.CodeActionProvider {
 				case 'redeclare_is_noop':
 					action = createRedeclareIsNoopFix(document, diagnostic);
 					break;
-				case 'equals_vs_strict_equals':
-					action = createEqualsVsStrictEqualsFix(document, diagnostic);
-					break;
 				case 'parameters_first':
 					action = createParametersFirstFix(document, diagnostic);
 					break;
 				case 'default_after_parameters':
 					action = createDefaultAfterParametersFix(document, diagnostic);
 					break;
+				case 'inherit_qualified_name':
+				case 'include_quoted_target':
+					action = createUnquoteTargetFix(document, diagnostic, code);
+					break;
 				case 'nested_iif':
 					action = createNestedIifRefactor(document, diagnostic);
-					break;
-				case 'trailing_skip_commas':
-					action = createTrailingSkipCommasFix(document, diagnostic);
 					break;
 				case 'exitcase_after_return':
 					action = createExitCaseAfterReturnFix(document, diagnostic);
@@ -103,16 +84,13 @@ export class SSLCodeActionProvider implements vscode.CodeActionProvider {
 			}
 
 			// Universal helpers offered alongside any specific fix above:
-			// - Suppress this rule (line / file)
+			// - Suppress this rule for the file (the server offers it per line)
 			// - Open the rule's docs page
-			// Only for diagnostics whose code is a known LSP rule slug; we
-			// skip the legacy `ssl-*` native codes since the LSP-side
-			// suppression directives don't apply to them.
+			// Only for diagnostics whose code is a known server rule slug.
 			if (LSP_SLUG_SET.has(code)) {
-				actions.push(
-					createSuppressLineAction(document, diagnostic, code),
-					createSuppressFileAction(document, diagnostic, code),
-				);
+				if (canSuppressForFile(document, code)) {
+					actions.push(createSuppressFileAction(document, diagnostic, code));
+				}
 				const docsAction = createOpenDocsAction(document, diagnostic, code);
 				if (docsAction) {
 					actions.push(docsAction);
@@ -137,61 +115,6 @@ function getDiagnosticCode(diagnostic: vscode.Diagnostic): string | undefined {
 		return typeof v === 'string' ? v : String(v);
 	}
 	return undefined;
-}
-
-// ---- direct_procedure_call ---------------------------------------------------
-
-function createDoProcFix(
-	document: vscode.TextDocument,
-	diagnostic: vscode.Diagnostic
-): vscode.CodeAction | undefined {
-	const lineText = document.lineAt(diagnostic.range.start.line).text;
-	// The procedure name is the identifier at the diagnostic's start; the
-	// server's range is not relied on to cover exactly the name.
-	const nameRange = document.getWordRangeAtPosition(diagnostic.range.start, /[A-Za-z_][A-Za-z0-9_]*/)
-		?? diagnostic.range;
-	const name = document.getText(nameRange);
-
-	const openParenIndex = lineText.indexOf('(', nameRange.end.character);
-	if (openParenIndex === -1 || lineText.slice(nameRange.end.character, openParenIndex).trim() !== '') {
-		return undefined;
-	}
-
-	let balance = 1;
-	let closeParenIndex = -1;
-	for (let i = openParenIndex + 1; i < lineText.length; i++) {
-		const ch = lineText[i];
-		if (ch === '(') { balance++; }
-		else if (ch === ')') {
-			balance--;
-			if (balance === 0) {
-				closeParenIndex = i;
-				break;
-			}
-		}
-	}
-	if (closeParenIndex === -1) { return undefined; }
-
-	const argsContent = lineText.substring(openParenIndex + 1, closeParenIndex).trim();
-	const replacement = argsContent
-		? `DoProc("${name}", {${argsContent}})`
-		: `DoProc("${name}")`;
-
-	const fix = new vscode.CodeAction(
-		`Convert to DoProc("${name}", ...)`,
-		vscode.CodeActionKind.QuickFix
-	);
-	fix.edit = new vscode.WorkspaceEdit();
-	const fullRange = new vscode.Range(
-		nameRange.start.line,
-		nameRange.start.character,
-		nameRange.start.line,
-		closeParenIndex + 1
-	);
-	fix.edit.replace(document.uri, fullRange, replacement);
-	fix.diagnostics = [diagnostic];
-	fix.isPreferred = true;
-	return fix;
 }
 
 // ---- udobject_array_in_clause ----------------------------------------------
@@ -238,180 +161,6 @@ function createUDObjectInClauseFix(
 		declaration
 	);
 	fix.edit.replace(document.uri, diagnostic.range, `?${localName}?`);
-	fix.diagnostics = [diagnostic];
-	fix.isPreferred = true;
-	return fix;
-}
-
-// ---- keyword_uppercase ------------------------------------------------------
-
-function createKeywordUppercaseFix(
-	document: vscode.TextDocument,
-	diagnostic: vscode.Diagnostic
-): vscode.CodeAction | undefined {
-	const original = document.getText(diagnostic.range);
-	const upper = original.toUpperCase();
-	if (upper === original) {
-		return undefined;
-	}
-
-	const fix = new vscode.CodeAction(
-		`Uppercase keyword: ${upper}`,
-		vscode.CodeActionKind.QuickFix
-	);
-	fix.edit = new vscode.WorkspaceEdit();
-	fix.edit.replace(document.uri, diagnostic.range, upper);
-	fix.diagnostics = [diagnostic];
-	fix.isPreferred = true;
-	return fix;
-}
-
-// ---- not_preferred_operator -------------------------------------------------
-
-const NOT_PREFERRED_OPERATOR_REPLACEMENTS: Record<string, string> = {
-	'<>': '!=',
-	'#': '!=',
-};
-
-function createNotPreferredOperatorFix(
-	document: vscode.TextDocument,
-	diagnostic: vscode.Diagnostic
-): vscode.CodeAction | undefined {
-	const original = document.getText(diagnostic.range);
-	const replacement = NOT_PREFERRED_OPERATOR_REPLACEMENTS[original];
-	if (!replacement) {
-		return undefined;
-	}
-
-	const fix = new vscode.CodeAction(
-		`Replace '${original}' with '${replacement}'`,
-		vscode.CodeActionKind.QuickFix
-	);
-	fix.edit = new vscode.WorkspaceEdit();
-	fix.edit.replace(document.uri, diagnostic.range, replacement);
-	fix.diagnostics = [diagnostic];
-	fix.isPreferred = true;
-	return fix;
-}
-
-// ---- prefer_exitcase --------------------------------------------------------
-
-/**
- * The LSP flags `:CASE` blocks that don't end with `:EXITCASE;`. The diagnostic
- * range is on the `:CASE` keyword that opens the block; we walk forward to find
- * the next `:CASE`/`:OTHERWISE`/`:ENDCASE` and insert `:EXITCASE;` immediately
- * before it (matching the indentation of the body).
- */
-function createPreferExitCaseFix(
-	document: vscode.TextDocument,
-	diagnostic: vscode.Diagnostic
-): vscode.CodeAction | undefined {
-	const startLine = diagnostic.range.start.line;
-	const totalLines = document.lineCount;
-	const caseEndPattern = /^\s*:(?:CASE\b|OTHERWISE\b|ENDCASE\b)/i;
-
-	let insertLine = -1;
-	for (let i = startLine + 1; i < totalLines; i++) {
-		if (caseEndPattern.test(document.lineAt(i).text)) {
-			insertLine = i;
-			break;
-		}
-	}
-	if (insertLine === -1) {
-		return undefined;
-	}
-
-	// Match the indentation of a body line in the case block (use the line
-	// just above the boundary if it has any content; otherwise fall back to
-	// the indentation of the `:CASE` line plus a tab).
-	let indent = '';
-	for (let i = insertLine - 1; i > startLine; i--) {
-		const text = document.lineAt(i).text;
-		if (text.trim() !== '') {
-			const m = text.match(/^(\s*)/);
-			indent = m ? m[1] : '';
-			break;
-		}
-	}
-	if (indent === '') {
-		const caseIndent = document.lineAt(startLine).text.match(/^(\s*)/);
-		indent = (caseIndent ? caseIndent[1] : '') + '\t';
-	}
-
-	const fix = new vscode.CodeAction(
-		"Insert ':EXITCASE;' before next :CASE/:ENDCASE",
-		vscode.CodeActionKind.QuickFix
-	);
-	fix.edit = new vscode.WorkspaceEdit();
-	fix.edit.insert(
-		document.uri,
-		new vscode.Position(insertLine, 0),
-		`${indent}:EXITCASE;\n`
-	);
-	fix.diagnostics = [diagnostic];
-	fix.isPreferred = false;
-	return fix;
-}
-
-// ---- class_instantiation_curly ---------------------------------------------
-
-/**
- * The LSP flags `Foo(...)` calls that should be `Foo{...}` for built-in
- * class instantiation. The diagnostic range covers the call. We rewrite
- * the matched parens in the diagnostic range to curly braces, leaving the
- * argument content untouched.
- */
-function createClassInstantiationCurlyFix(
-	document: vscode.TextDocument,
-	diagnostic: vscode.Diagnostic
-): vscode.CodeAction | undefined {
-	const original = document.getText(diagnostic.range);
-	// Replace the first `(` and the last `)` only — handles `Foo(a, b)` -> `Foo{a, b}`.
-	const openIdx = original.indexOf('(');
-	const closeIdx = original.lastIndexOf(')');
-	if (openIdx < 0 || closeIdx < 0 || closeIdx <= openIdx) {
-		return undefined;
-	}
-	const replacement =
-		original.slice(0, openIdx) +
-		'{' +
-		original.slice(openIdx + 1, closeIdx) +
-		'}' +
-		original.slice(closeIdx + 1);
-
-	const fix = new vscode.CodeAction(
-		"Use curly-brace construction '{}'",
-		vscode.CodeActionKind.QuickFix
-	);
-	fix.edit = new vscode.WorkspaceEdit();
-	fix.edit.replace(document.uri, diagnostic.range, replacement);
-	fix.diagnostics = [diagnostic];
-	fix.isPreferred = true;
-	return fix;
-}
-
-// ---- dot_property_access ---------------------------------------------------
-
-/**
- * The LSP flags `obj.prop` where SSL expects `obj:prop`. The diagnostic
- * range covers the `.` itself (or the surrounding `obj.prop` expression
- * depending on the LSP build). We replace any `.` in the range with `:`.
- */
-function createDotPropertyAccessFix(
-	document: vscode.TextDocument,
-	diagnostic: vscode.Diagnostic
-): vscode.CodeAction | undefined {
-	const original = document.getText(diagnostic.range);
-	if (!original.includes('.')) {
-		return undefined;
-	}
-	const replacement = original.replace(/\./g, ':');
-	const fix = new vscode.CodeAction(
-		"Replace '.' with ':' for property access",
-		vscode.CodeActionKind.QuickFix
-	);
-	fix.edit = new vscode.WorkspaceEdit();
-	fix.edit.replace(document.uri, diagnostic.range, replacement);
 	fix.diagnostics = [diagnostic];
 	fix.isPreferred = true;
 	return fix;
@@ -506,33 +255,6 @@ function createRedeclareIsNoopFix(
 	);
 	fix.edit = new vscode.WorkspaceEdit();
 	fix.edit.delete(document.uri, removeRange);
-	fix.diagnostics = [diagnostic];
-	fix.isPreferred = true;
-	return fix;
-}
-
-// ---- equals_vs_strict_equals -----------------------------------------------
-
-/**
- * The LSP flags `=` used for strict-equality string compares (where the
- * SSL `=` operator does prefix matching). The diagnostic range covers the
- * `=` token. Replace with `==`.
- */
-function createEqualsVsStrictEqualsFix(
-	document: vscode.TextDocument,
-	diagnostic: vscode.Diagnostic
-): vscode.CodeAction | undefined {
-	const original = document.getText(diagnostic.range);
-	if (original !== '=') {
-		// Defensive — only operate when the range really covers a single `=`.
-		return undefined;
-	}
-	const fix = new vscode.CodeAction(
-		"Replace '=' with '==' for exact match",
-		vscode.CodeActionKind.QuickFix
-	);
-	fix.edit = new vscode.WorkspaceEdit();
-	fix.edit.replace(document.uri, diagnostic.range, '==');
 	fix.diagnostics = [diagnostic];
 	fix.isPreferred = true;
 	return fix;
@@ -661,6 +383,46 @@ function createDefaultAfterParametersFix(
 	return fix;
 }
 
+// ---- inherit_qualified_name, include_quoted_target -------------------------
+
+/**
+ * `:INHERIT "Category.Parent";` and `:INCLUDE "Category.Script";` do not
+ * compile: both take a name, not a string. The server's range covers the
+ * whole string, so the fix replaces it with the text between the delimiters.
+ *
+ * `inherit_qualified_name` also reports an unquoted parent with no category,
+ * and a quoted one without it would still be an error after the rewrite. Only
+ * the author knows the category, so neither gets a fix.
+ */
+function createUnquoteTargetFix(
+	document: vscode.TextDocument,
+	diagnostic: vscode.Diagnostic,
+	slug: 'inherit_qualified_name' | 'include_quoted_target'
+): vscode.CodeAction | undefined {
+	const literal = document.getText(diagnostic.range);
+	const match = /^(?:"([^"]*)"|'([^']*)'|\[([^\]]*)\])$/.exec(literal);
+	if (!match) {
+		return undefined;
+	}
+	const name = (match[1] ?? match[2] ?? match[3]).trim();
+	const namePattern = slug === 'inherit_qualified_name'
+		? /^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+$/
+		: /^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$/;
+	if (!namePattern.test(name)) {
+		return undefined;
+	}
+
+	const fix = new vscode.CodeAction(
+		`Remove the quotes: ${name}`,
+		vscode.CodeActionKind.QuickFix
+	);
+	fix.edit = new vscode.WorkspaceEdit();
+	fix.edit.replace(document.uri, diagnostic.range, name);
+	fix.diagnostics = [diagnostic];
+	fix.isPreferred = true;
+	return fix;
+}
+
 // ---- nested_iif (refactor) -------------------------------------------------
 
 /**
@@ -770,34 +532,6 @@ function splitTopLevelCommas(text: string): string[] {
 		result.push(buf);
 	}
 	return result;
-}
-
-// ---- trailing_skip_commas --------------------------------------------------
-
-/**
- * The LSP flags a run of skip-commas directly before a call's closing
- * parenthesis — the runtime NIL-pads missing trailing arguments, so they
- * add nothing. The diagnostic range covers the comma run; deleting it is
- * the whole fix.
- */
-function createTrailingSkipCommasFix(
-	document: vscode.TextDocument,
-	diagnostic: vscode.Diagnostic
-): vscode.CodeAction | undefined {
-	const text = document.getText(diagnostic.range);
-	if (!/^[,\s]+$/.test(text) || !text.includes(',')) {
-		// Defensive — only operate when the range really is a comma run.
-		return undefined;
-	}
-	const fix = new vscode.CodeAction(
-		'Remove trailing skipped arguments',
-		vscode.CodeActionKind.QuickFix
-	);
-	fix.edit = new vscode.WorkspaceEdit();
-	fix.edit.delete(document.uri, diagnostic.range);
-	fix.diagnostics = [diagnostic];
-	fix.isPreferred = true;
-	return fix;
 }
 
 // ---- exitcase_after_return -------------------------------------------------
@@ -928,34 +662,25 @@ function createInvalidLimsTypeExComparisonFix(
 
 // ---- universal: suppression comments ---------------------------------------
 
-/**
- * Builds an SSL `@ssl-disable-next-line <slug>` directive comment, indented
- * to match the diagnostic's line, and inserts it immediately above. The LSP
- * v0.5.0+ honors the directive at parse time so the diagnostic disappears
- * on the next publishDiagnostics round.
- *
- * An SSL comment ends at its first `;`, so the directive has no closing
- * `*\/`: one would be code after the comment, which the server reports as
- * `comment_text_after_terminator` (an error since starlims-lsp v0.27.0).
- */
-function createSuppressLineAction(
-	document: vscode.TextDocument,
-	diagnostic: vscode.Diagnostic,
-	slug: string,
-): vscode.CodeAction {
-	const line = diagnostic.range.start.line;
-	const indent = leadingIndent(document, line);
-	const insertText = `${indent}/* @ssl-disable-next-line ${slug};\n`;
+/** Rules whose suppression the server already offers for the whole file. */
+const SERVER_FILE_SUPPRESSED = new Set(['script_size_ceiling', 'script_size_review']);
 
-	const fix = new vscode.CodeAction(
-		`Suppress '${slug}' on this line`,
-		vscode.CodeActionKind.QuickFix,
-	);
-	fix.edit = new vscode.WorkspaceEdit();
-	fix.edit.insert(document.uri, new vscode.Position(line, 0), insertText);
-	fix.diagnostics = [diagnostic];
-	fix.isPreferred = false;
-	return fix;
+/**
+ * Whether "Suppress for this file" can be offered.
+ *
+ * Not in a data source: one that holds SQL stops reading as SQL once an SSL
+ * comment leads it, so the directive would break the query and draw a run of
+ * false errors. Only the server can tell SQL data sources from SSL ones; it
+ * still offers line suppression where that is safe.
+ *
+ * Not for the size rules, where the server's own suppression is this same
+ * edit, nor for `internal_error`, a server failure rather than a rule.
+ */
+function canSuppressForFile(document: vscode.TextDocument, slug: string): boolean {
+	if (slug === 'internal_error' || SERVER_FILE_SUPPRESSED.has(slug)) {
+		return false;
+	}
+	return !/\.ds(?:\.txt)?$/i.test(document.fileName);
 }
 
 /**
@@ -982,15 +707,6 @@ function createSuppressFileAction(
 	fix.diagnostics = [diagnostic];
 	fix.isPreferred = false;
 	return fix;
-}
-
-function leadingIndent(document: vscode.TextDocument, line: number): string {
-	if (line < 0 || line >= document.lineCount) {
-		return '';
-	}
-	const text = document.lineAt(line).text;
-	const m = text.match(/^(\s*)/);
-	return m ? m[1] : '';
 }
 
 // ---- universal: open docs page ---------------------------------------------
