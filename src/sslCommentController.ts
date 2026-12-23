@@ -8,7 +8,7 @@ interface CommentOperation {
 
 export function registerCommentController(context: vscode.ExtensionContext) {
 	const disposable = vscode.commands.registerTextEditorCommand("ssl.toggleComment", editor => {
-		const operations = buildOperations(editor.document, editor.selections);
+		const operations = buildCommentOperations(editor.document, editor.selections);
 		if (!operations.length) {
 			return;
 		}
@@ -22,16 +22,16 @@ export function registerCommentController(context: vscode.ExtensionContext) {
 	context.subscriptions.push(disposable);
 }
 
-function buildOperations(document: vscode.TextDocument, selections: readonly vscode.Selection[]): CommentOperation[] {
-	const operations: CommentOperation[] = [];
-
-	// Create a set of processed lines to avoid processing the same block multiple times
-	// if user has multiple cursors in the same block
-	const processedLines = new Set<number>();
+export function buildCommentOperations(
+	document: vscode.TextDocument,
+	selections: readonly vscode.Selection[]
+): CommentOperation[] {
+	// Expand each selection to any enclosing SSL comment block, then merge
+	// overlapping line intervals so multi-cursor edits never collide.
+	const intervals: Array<{ startLine: number; endLine: number }> = [];
 
 	for (const selection of selections) {
-		// Get touched lines
-		let startLine = selection.start.line;
+		const startLine = selection.start.line;
 		let endLine = selection.end.line;
 
 		// If selection ends at character 0 of next line, exclude that line
@@ -39,28 +39,31 @@ function buildOperations(document: vscode.TextDocument, selections: readonly vsc
 			endLine--;
 		}
 
-		if (processedLines.has(startLine)) {
-			continue;
+		intervals.push(findEnclosingCommentBlock(document, startLine, endLine));
+	}
+
+	intervals.sort((a, b) => a.startLine - b.startLine || a.endLine - b.endLine);
+	const merged: Array<{ startLine: number; endLine: number }> = [];
+	for (const interval of intervals) {
+		const prev = merged[merged.length - 1];
+		if (prev && interval.startLine <= prev.endLine) {
+			prev.endLine = Math.max(prev.endLine, interval.endLine);
+		} else {
+			merged.push({ ...interval });
 		}
+	}
 
-		// Attempt to expand to full comment block
-		const expanded = findEnclosingCommentBlock(document, startLine, endLine);
-
-		// Mark lines as processed
-		for (let i = expanded.startLine; i <= expanded.endLine; i++) {
-			processedLines.add(i);
-		}
-
+	const operations: CommentOperation[] = [];
+	for (const { startLine, endLine } of merged) {
 		const lines: string[] = [];
-		for (let line = expanded.startLine; line <= expanded.endLine; line++) {
+		for (let line = startLine; line <= endLine; line++) {
 			lines.push(document.lineAt(line).text);
 		}
 
 		const toggled = toggleCommentLines(lines);
 
-		// Calculate range including the full length of the last line
-		const start = new vscode.Position(expanded.startLine, 0);
-		const end = new vscode.Position(expanded.endLine, document.lineAt(expanded.endLine).text.length);
+		const start = new vscode.Position(startLine, 0);
+		const end = new vscode.Position(endLine, document.lineAt(endLine).text.length);
 
 		operations.push({
 			range: new vscode.Range(start, end),

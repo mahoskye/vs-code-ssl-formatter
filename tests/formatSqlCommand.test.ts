@@ -4,13 +4,29 @@ import {
 	looksLikeSql,
 	detectSqlContext
 } from '../src/parsing/sqlContext';
-import {
-	formatSqlContent,
-	formatAsMultilineString,
-	formatAsConcatenatedString,
-	formatSqlWithStyleImpl,
-	type SqlFormattingStyle
-} from '../src/formatting/legacySqlFormatter';
+import { SqlLexer } from '../src/parsing/sqlLexer';
+import { SqlFormatter, type SqlFormattingOptions, type SqlFormattingStyle } from '../src/formatting/sqlFormatter';
+
+function formatSqlContent(
+	sql: string,
+	keywordCase: SqlFormattingOptions['keywordCase'] = 'upper',
+	indentSpaces: number = 4,
+	style: SqlFormattingStyle = 'canonicalCompact',
+	wrapLength: number = 90
+): string {
+	const tokens = new SqlLexer(sql).tokenize();
+	const formatter = new SqlFormatter({
+		wrapLength,
+		insertSpaces: true,
+		tabSize: 4,
+		keywordCase,
+		identifierCase: 'preserve',
+		indentSpaces,
+		style
+	});
+	return formatter.formatSqlTokens(tokens, '', 0);
+}
+
 describe('SQL Format Command - SQL Detection', () => {
 	it('should detect SELECT statements as SQL', () => {
 		expect(looksLikeSql('SELECT * FROM users')).to.be.true;
@@ -90,9 +106,7 @@ describe('SQL Format Command - Content Formatting', () => {
 		const input = 'SELECT u.id, o.total FROM users u INNER JOIN orders o ON u.id = o.user_id WHERE o.total > 100';
 		const result = formatSqlContent(input, 'upper', 4);
 
-		// INNER JOIN should be preserved as a clause
-		expect(result).to.include('INNER');
-		expect(result).to.include('JOIN');
+		expect(result).to.include('INNER JOIN');
 		const lines = result.split('\n');
 		expect(lines.length).to.be.greaterThan(2);
 	});
@@ -135,7 +149,6 @@ describe('SQL Format Command - Content Formatting', () => {
 		const result2 = formatSqlContent(input, 'upper', 2);
 		const result4 = formatSqlContent(input, 'upper', 4);
 
-		// 4-space indent should have more leading spaces than 2-space
 		const andLine2 = result2.split('\n').find(l => l.trim().startsWith('AND'));
 		const andLine4 = result4.split('\n').find(l => l.trim().startsWith('AND'));
 
@@ -146,215 +159,91 @@ describe('SQL Format Command - Content Formatting', () => {
 	});
 });
 
-describe('SQL Format Command - Output Styles', () => {
-	it('should format as multiline string with quotes', () => {
-		const sql = 'SELECT id\nFROM users';
-		const result = formatAsMultilineString(sql, '"', true);
-
-		expect(result).to.equal('"SELECT id\nFROM users"');
-	});
-
-	it('should format as concatenated strings', () => {
-		const sql = 'SELECT id\nFROM users';
-		const result = formatAsConcatenatedString(sql, '"');
-
-		expect(result).to.include('" +');
-		expect(result.split('\n').length).to.equal(2);
-	});
-
-	it('should add trailing space in concatenated parts except last', () => {
-		const sql = 'SELECT id\nFROM users\nWHERE active = 1';
-		const result = formatAsConcatenatedString(sql, '"');
-
-		const lines = result.split('\n');
-		// First two lines should have trailing space before closing quote
-		expect(lines[0]).to.match(/\s" \+$/);
-		expect(lines[1]).to.match(/\s" \+$/);
-		// Last line should not have + at the end
-		expect(lines[2]).to.not.include('+');
-	});
-
-	it('should handle single-line SQL without concatenation', () => {
-		const sql = 'SELECT * FROM users';
-		const result = formatAsConcatenatedString(sql, '"');
-
-		expect(result).to.equal('"SELECT * FROM users"');
-		expect(result).to.not.include('+');
-	});
-
-	it('should handle single-quoted strings', () => {
-		const sql = 'SELECT id\nFROM users';
-		const result = formatAsConcatenatedString(sql, "'");
-
-		expect(result).to.include("'SELECT id '");
-		expect(result).to.include("'FROM users'");
-	});
-
-	it('should handle bracket-quoted strings', () => {
-		const sql = 'SELECT id';
-		const result = formatAsMultilineString(sql, '[', true);
-
-		expect(result).to.equal('[SELECT id]');
-	});
-
-	it('should return raw SQL if not a string literal', () => {
-		const sql = 'SELECT id FROM users';
-		const result = formatAsMultilineString(sql, '"', false);
-
-		expect(result).to.equal(sql);
-	});
-});
-
-describe('SQL Format Command - Formatting Styles', () => {
+describe('SQL Format Command - Supported Styles', () => {
 	const testSql = 'SELECT u.id, u.name, u.email FROM users u INNER JOIN orders o ON o.user_id = u.id WHERE u.active = 1 AND u.deleted_at IS NULL ORDER BY u.name';
 
-	it('should format with expanded style - vertical columns', () => {
-		const result = formatSqlWithStyleImpl(testSql, 'expanded', 'upper', 4);
+	it('should format with standard style (simple clause breaks)', () => {
+		const result = formatSqlContent(testSql, 'upper', 4, 'standard');
+		expect(result).to.include('\nFROM users u');
+		expect(result).to.include('\nINNER JOIN orders o');
+		expect(result).to.include('\nON o.user_id = u.id');
+		expect(result).to.include('\nWHERE u.active = 1 AND u.deleted_at IS NULL');
+	});
 
+	it('should format with canonicalCompact style (indented ON and AND/OR)', () => {
+		const result = formatSqlContent(testSql, 'upper', 4, 'canonicalCompact');
+		expect(result).to.include('\nFROM users u');
+		expect(result).to.include('\nINNER JOIN orders o');
+		expect(result).to.include('\n    ON o.user_id = u.id');
+		expect(result).to.include('\n    AND u.deleted_at IS NULL');
+		expect(result).to.include('\nORDER BY u.name');
+	});
+
+	it('should format with expanded style (vertical SELECT columns)', () => {
+		const result = formatSqlContent(testSql, 'upper', 4, 'expanded');
 		const lines = result.split('\n');
-		// SELECT should be on its own line, columns indented below
-		expect(lines[0].trim()).to.equal('SELECT');
-
-		// Each column should be on its own line
-		const columnLines = lines.filter(l => l.trim().startsWith('u.'));
-		expect(columnLines.length).to.be.greaterThan(0);
-
-		// AND/OR should be on separate lines
-		const andLine = lines.find(l => l.trim().startsWith('AND'));
-		expect(andLine).to.exist;
+		expect(lines[0]).to.equal('SELECT');
+		expect(lines[1]).to.equal('    u.id,');
+		expect(lines[2]).to.equal('    u.name,');
+		expect(lines[3]).to.equal('    u.email');
+		expect(lines.find(l => l === '    AND u.deleted_at IS NULL')).to.exist;
 	});
 
-	it('should format with hanging operators style', () => {
-		const result = formatSqlWithStyleImpl(testSql, 'hangingOperators', 'upper', 4);
-
-		const lines = result.split('\n');
-		// AND should be at line start with small indent
-		const andLine = lines.find(l => l.trim().startsWith('AND'));
-		expect(andLine).to.exist;
-		expect(andLine).to.match(/^\s{2}AND/); // 2-space hanging indent
+	it('falls back to canonicalCompact when given an unknown or retired style', () => {
+		const retired = formatSqlContent(testSql, 'upper', 4, 'compact' as SqlFormattingStyle);
+		expect(retired).to.equal(formatSqlContent(testSql, 'upper', 4, 'canonicalCompact'));
 	});
 
-	it('should format with K&R style - parenthesized blocks', () => {
-		const result = formatSqlWithStyleImpl(testSql, 'knr', 'upper', 4);
-
-		// Should have parentheses around WHERE conditions
-		expect(result).to.include('WHERE (');
-		expect(result).to.include(')');
-	});
-
-	it('should format with K&R compact style', () => {
-		const shortSql = 'SELECT id, name FROM users WHERE active = 1';
-		const result = formatSqlWithStyleImpl(shortSql, 'knrCompact', 'upper', 4);
-
-		const lines = result.split('\n');
-		// Compact SELECT should have columns on one line (if short enough)
-		const selectLine = lines.find(l => l.trim().startsWith('SELECT'));
-		expect(selectLine).to.exist;
-	});
-
-	it('should format with canonical compact style', () => {
-		const input = 'select u.id, u.name, u.email, count(o.id) as order_count from users u join orders o on o.user_id = u.id where u.active = 1 and (u.deleted_at is null or u.deleted_at > now()) group by u.id, u.name, u.email order by order_count desc';
-		const result = formatSqlWithStyleImpl(input, 'canonicalCompact', 'upper', 4);
-		expect(result).to.match(/\nFROM\s+users u/i);
-		expect(result).to.match(/\nJOIN\s+orders o/i);
-		expect(result).to.match(/\n\s+ON o\.user_id = u\.id/i);
-		expect(result).to.match(/\n\s+AND \(u\.deleted_at IS NULL/i);
-		expect(result).to.match(/ORDER BY order_count DESC/i);
-	});
-
-	it('should format with ORM-friendly style - inline joins and hanging operators', () => {
-		const input = 'select u.id, u.name from users u join orders o on o.user_id = u.id where u.active = 1 and o.total > 0 order by o.total desc';
-		const result = formatSqlWithStyleImpl(input, 'ormFriendly', 'upper', 4);
-		expect(result).to.match(/\nFROM\s+users u JOIN orders o ON o\.user_id = u\.id/i);
-		expect(result).to.match(/\n\s+AND o\.total > 0/i);
-		expect(result).to.match(/ORDER BY o\.total DESC/i);
-	});
-
-	it('should respect keyword case in all styles', () => {
-		const result = formatSqlWithStyleImpl('select id from users', 'canonicalCompact', 'lower', 4);
-		expect(result).to.include('select');
-		expect(result).to.include('from');
-		expect(result).to.not.include('SELECT');
-	});
-
-	it('formats an unknown or retired style (the old compact) as canonicalCompact', () => {
-		const retired = formatSqlWithStyleImpl(testSql, 'compact' as SqlFormattingStyle, 'upper', 4);
-		expect(retired).to.equal(formatSqlWithStyleImpl(testSql, 'canonicalCompact', 'upper', 4));
-	});
-
-	it('should respect indent spaces in all styles', () => {
-		const result2 = formatSqlWithStyleImpl(testSql, 'canonicalCompact', 'upper', 2);
-		const result4 = formatSqlWithStyleImpl(testSql, 'canonicalCompact', 'upper', 4);
-
-		const andLine2 = result2.split('\n').find(l => l.trim().startsWith('AND'));
-		const andLine4 = result4.split('\n').find(l => l.trim().startsWith('AND'));
-
-		const indent2 = andLine2?.match(/^\s*/)?.[0].length || 0;
-		const indent4 = andLine4?.match(/^\s*/)?.[0].length || 0;
-
-		expect(indent4).to.be.greaterThan(indent2);
+	it('should respect keyword case across all supported styles', () => {
+		for (const style of ['standard', 'canonicalCompact', 'expanded'] as const) {
+			const result = formatSqlContent('SELECT id FROM users WHERE active = 1', 'lower', 4, style);
+			expect(result, style).to.include('select');
+			expect(result, style).to.include('from');
+			expect(result, style).to.include('where');
+			expect(result, style).to.not.include('SELECT');
+		}
 	});
 });
 
 describe('SQL Format Command - Edge Cases', () => {
-	it('should handle empty input', () => {
-		const result = formatSqlContent('', 'upper', 4);
-		expect(result).to.equal('');
-	});
-
-	it('should handle whitespace-only input', () => {
-		const result = formatSqlContent('   \n  ', 'upper', 4);
-		expect(result).to.equal('');
+	it('should handle empty and whitespace-only input', () => {
+		expect(formatSqlContent('', 'upper', 4)).to.equal('');
+		expect(formatSqlContent('   \n  ', 'upper', 4)).to.equal('');
 	});
 
 	it('should collapse multiple whitespace in content', () => {
-		const input = 'SELECT   id   FROM    users';
-		const result = formatSqlContent(input, 'upper', 4);
-
-		// Multiple spaces in the content should be collapsed to single space
-		// Note: indentation at line start is intentional, so we check the SELECT line
-		const firstLine = result.split('\n')[0];
-		expect(firstLine).to.not.match(/\s{3,}/);
+		const result = formatSqlContent('SELECT   id   FROM    users', 'upper', 4);
+		expect(result).to.equal('SELECT id\nFROM users');
 	});
 
 	it('should handle CRLF line endings', () => {
-		const input = 'SELECT id\r\nFROM users';
-		const result = formatSqlContent(input, 'upper', 4);
-
+		const result = formatSqlContent('SELECT id\r\nFROM users', 'upper', 4);
 		expect(result).to.not.include('\r');
 	});
 
 	it('should handle UNION queries', () => {
-		const input = 'SELECT id FROM users UNION SELECT id FROM admins';
-		const result = formatSqlContent(input, 'upper', 4);
-
-		expect(result).to.include('UNION');
-		const lines = result.split('\n');
-		expect(lines.length).to.be.greaterThan(1);
+		const result = formatSqlContent('SELECT id FROM users UNION SELECT id FROM admins', 'upper', 4);
+		expect(result).to.include('\nUNION');
+		expect(result.split('\n').length).to.be.greaterThan(1);
 	});
 
 	it('should handle subqueries', () => {
-		const input = 'SELECT * FROM users WHERE id IN (SELECT user_id FROM orders)';
-		const result = formatSqlContent(input, 'upper', 4);
-
-		expect(result).to.include('SELECT');
-		expect(result).to.include('IN');
+		const result = formatSqlContent('SELECT * FROM users WHERE id IN (SELECT user_id FROM orders)', 'upper', 4);
+		expect(result).to.include('IN (');
+		expect(result).to.include('SELECT user_id');
 	});
 
 	it('should not wrap raw SQL in quotes', () => {
-		// This test simulates "Select Text -> Format SQL" behavior expectation
-		// Current implementation might wrap raw text in quotes if it assumes string literal context
 		const input = 'SELECT * FROM users';
-		// We need to check finding logic or just format logic?
-		// formatSqlContent currently just calls formatSqlWithStyleImpl.
-		// formatSqlWithStyleImpl returns raw formatted string.
-		// The wrapping happens in `formatSqlWithStyle` function in `src/commands/formatSql.ts` which is not exported for testing directly.
-		// But we can verify `looksLikeSql` and ensuring our improved logic will handle it.
-		// Since we can't easily test `formatSqlWithStyle` (it uses vscode.window), we will rely on manual verification or mocks.
-		// But we can add a test for the extraction logic if we export it or move it to a helper.
+		const ctx = detectSqlContext(input);
+		expect(ctx.type).to.equal('raw');
+		expect(ctx.prefix).to.equal('');
+		expect(ctx.suffix).to.equal('');
+		const formatted = formatSqlContent(ctx.content, 'upper', 4);
+		expect(formatted).to.not.match(/^["'\[]/);
+		expect(formatted).to.not.match(/["'\]]$/);
 	});
 });
-
 
 describe('SQL Format Command - Context Detection', () => {
 	it('should detect raw SQL', () => {
@@ -418,5 +307,13 @@ describe('SQL Format Command - Context Detection', () => {
 		const input = 'RunSQL("SELECT")';
 		const result = detectSqlContext(input);
 		expect(result.type).to.equal('function');
+	});
+
+	it('should detect GetSSLDataset, XmlExportSql, and GetTables', () => {
+		for (const fn of ['GetSSLDataset', 'XmlExportSql', 'GetTables']) {
+			const result = detectSqlContext(`${fn}("SELECT id FROM items")`);
+			expect(result.type, fn).to.equal('function');
+			expect(result.content, fn).to.equal('SELECT id FROM items');
+		}
 	});
 });

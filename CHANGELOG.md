@@ -5,7 +5,142 @@ All notable changes to the "STARLIMS Scripting Language" extension will be docum
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.28.0] - 2026-12-22
+
+Bundles **starlims-lsp v0.36.0** and syncs the TextMate grammar from
+**ssl-style-guide** (`schema-v1.12.0`).
+
+**Formatted output changes.** Standalone string literals that are not passed to
+a SQL function (and not assigned to a single-use local passed only to a SQL
+function) are no longer rewritten as SQL, `:BEGININLINECODE` bodies are left
+verbatim, everyday column/table names spelled like SQL words keep their casing,
+and multi-line comment line breaks normalize to LF. To adopt the change,
+reformat once in a commit that contains nothing else, list that commit in
+`.git-blame-ignore-revs`, and only then format on save.
+
+### Formatting changes
+- **Only SQL strings taken by a SQL function are formatted as SQL** (matching
+  `starlims-lsp` v0.36.0's new default `detectSQLStrings: false`). Direct SQL
+  function arguments (`SQLExecute("...")`, `RunSQL("...")`, `LSearch("...")`,
+  `GetSSLDataset("...")`, etc.) and queries held in a single-use local variable
+  passed only to a SQL function are formatted as before; prose messages that
+  happen to start with a SQL verb are left untouched.
+- **Columns, tables and aliases spelled like SQL words keep their casing** under
+  the default `identifierCase: preserve` (`Count`, `Year`, `Level`, `Key`,
+  `Date`, `First`, ...).
+- **`:BEGININLINECODE` bodies are preserved verbatim**, like `:REGION` bodies;
+  formatting no longer indents their lines, appends `;`, or alters `GetInlineCode`
+  payloads.
+- **Preserves numeric exponents (`1e-6`), `:LABEL` internal spacing, glued
+  logical operators, comments inside code blocks, and member chains broken
+  across lines**, and indents flush-left pasted blocks in **Format Selection**.
+- **Normalizes multi-line comment line endings to LF** and leaves a leading
+  UTF-8 BOM untouched.
+
+### Added
+- **Eight new diagnostic slugs** in `ssl.diagnostics.rules` autocomplete (162
+  total):
+  - Errors: `missing_semicolon`, `datasource_repeated_parameters`,
+    `unknown_method`, `glued_logical_operator`, `duplicate_procedure`,
+    `builder_directive_left_in_sql`.
+  - Warnings: `comment_runs_into_code`, `unknown_procedure` (workspace-aware
+    in the editor).
+- **Two new server quick fixes** (included in `source.fixAll`):
+  `execfunction_missing_quotes` (now covering `ExecFunction`, `DoProc`,
+  `RunDS` and `CreateUdObject`) and `scientific_notation`.
+- **Full class navigation, hover, references, document highlights and member
+  completion** for `:CLASS`, `:INHERIT`, `CreateUdObject(...)`, `Me:`, `Base:`
+  and typed object variables, plus bracket-delimited dispatch targets
+  (`DoProc([Name])`, `ExecFunction([Cat.Script.Proc])`, `RunDS([Cat.Query])`).
+- **`@ssl-disable-next-line` directly above `/*@private;` or `/*@protected;`**
+  now suppresses findings on the `:PROCEDURE` line below without detaching the
+  visibility annotation.
+- **TextMate grammar synced from `ssl-style-guide` (`schema-v1.12.0`):**
+  avoids highlighting bracket indexing on string literals (`"abc"[1]`) as a
+  bracket string, highlights leading-dot decimal literals (`.5`), and supports
+  single- and double-quoted `:BEGININLINECODE` names.
+- **`:BEGININLINECODE` block closer & folding markers:** pressing Enter after
+  `:BEGININLINECODE <name>;` now inserts `:ENDINLINECODE;` (matching
+  `ssl.editor.autoInsertBlockClosers`), and `language-configuration.json`
+  includes `:BEGININLINECODE`/`:ENDINLINECODE` folding markers alongside the
+  server's folding provider.
+
+### Changed
+- **Settings ranges aligned with server v0.36.0 validation:**
+  `ssl.format.blankLinesBetweenProcs` is now `0`–`3` (was `0`–`5`),
+  `ssl.format.sql.indentSpaces` is now `1`–`8` (was `0`–`12`), and
+  `ssl.format.wrapLength` now allows `0` (disables line wrapping, matching
+  `starlims-lsp`; was `60`–`200`).
+- **Format SQL commands** now recognize `GetSSLDataset`, `XmlExportSql` and
+  `GetTables` alongside the existing SQL functions, remove the unused legacy
+  regex SQL formatter fallback (`legacySqlFormatter.ts`) so unknown/retired
+  styles fall back cleanly to `canonicalCompact`, and preserve tab/space base
+  indentation on continuation lines.
+- **Large-file scalability and `:BEGININLINECODE` isolation** from
+  `starlims-lsp` v0.36.0 (linear-time formatting, outline, semantic tokens,
+  code actions and rename on 20k-line scripts).
+
+### Fixed
+- **Call hierarchy infinite loop & SSL call support:** `SSLCallHierarchyProvider`
+  no longer hangs on unclosed or adjacent `:PROCEDURE` headers, recognizes
+  `DoProc`/`ExecFunction` string targets (quoted or bracketed) and nested/method
+  calls, and skips comments, strings, `:REGION`, and `:BEGININLINECODE` bodies.
+- **`SSL: Format SQL` settings and formatter fidelity:** fixed double-prefixed
+  config lookups (`ssl.ssl.*`) that kept `style`, `keywordCase`, `indentSpaces`,
+  and `wrapLength` stuck at defaults; preserved `--` and `/* ... */` comments
+  and optimizer hints, T-SQL `[Bracketed Identifiers]`, `N'...'` Unicode string
+  literals, ODBC `{ ... }` escapes, and `@Param` names matching SQL keywords;
+  honored `ssl.format.sql.identifierCase` (`preserve` by default) and tab/space
+  indentation; stopped breaking before `LEFT(...)`/`RIGHT(...)` functions and
+  collapsing binary `-`/`+` spacing.
+- **Multi-line SSL comment toggling:** `SSL: Toggle Comment` no longer deletes
+  text on the first or last line of hand-written multi-line `/* ... ;` comments,
+  and merges overlapping multi-cursor selections into non-overlapping edits.
+- **Quick fixes & code actions:**
+  - `nested_iif` no longer corrupts lines with trailing expressions after
+    `IIF(...)` and handles bracket strings containing apostrophes.
+  - `invalid_limstypeex_comparison` no longer falsely suggests `"NIL"` for
+    empty, unrelated, or short ambiguous literals (`""`, `"FOO"`, `"NUM"`,
+    `"STR"`, `"BOOL"`).
+  - `exitcase_after_return` cleanly handles `:EXITCASE;` on the last line of a
+    file without a trailing newline.
+  - `scanStatements` skips opaque `:BEGININLINECODE` bodies (D23) and recognizes
+    `}` before `[` subscripts so quick fixes below inline code with unmatched
+    quotes continue working.
+  - No duplicate file-suppression quick fix on lines where `starlims-lsp`
+    v0.36.0 already falls back to file-level suppression (multi-line strings,
+    comments, `:REGION`, `{|...| ...}` code blocks, `:BEGININLINECODE`/
+    `:ENDINLINECODE`, and inline visibility annotations).
+  - No broken "Show docs" links: user procedures/variables/invalid keywords are
+    skipped, while `bare_logical_operator`, `me_outside_class`,
+    `constructor_outside_class`, `base_*`, and built-in classes route to valid
+    canonical SSL reference URLs.
+- **CodeLens & block closer accuracy:** `SSLCodeLensProvider` uses SSL `/* ... ;`
+  comment rules, only counts the first argument of `DoProc`/`ExecFunction`
+  (including bracket targets), ignores `:REGION`/`:BEGININLINECODE`/strings,
+  fixes substring procedure names (`:PROCEDURE PRO;`), refreshes immediately on
+  setting changes, and disposes its event emitter cleanly. `SSLBlockCloser`
+  skips `:REGION`/`:BEGININLINECODE` bodies, single-line already-closed blocks,
+  and mid-line Enter splits.
+- **LSP lifecycle, logging & commands:** removed redundant leaked static
+  `FileSystemWatcher` (the server dynamically watches all five SSL extensions),
+  coalesced concurrent server start/restart calls, always log warnings/errors to
+  the **SSL Extension** output channel even when `ssl.trace.server` is `"off"`,
+  keep the status bar updated on server state changes and language-mode switches,
+  made `ssl.format.formatOnSave` format background files on Save All via
+  `executeFormatDocumentProvider`, made `ssl.toggleInlayHints` update the active
+  workspace/folder/language scope, forwarded `[ssl]` language-scoped
+  `editor.tabSize` overrides to the language server, and extended
+  retired-setting migration to `[ssl]` language-scoped overrides.
+- **Packaging scripts:** `package-platforms.mjs` handles cross-device `EXDEV`
+  moves, `fetch-lsp-release.mjs` sets executable permissions on Unix binaries,
+  and `smoke-vsix.mjs` uses `fileURLToPath`.
+
+### Maintenance
+- The corpus baseline (`tests/corpus-baseline.json`) is re-stamped for
+  `starlims-lsp` v0.36.0 across 10,170 files: errors `328 → 352`, warnings
+  `5,098 → 5,112`, hints `1,721 → 1,719`. Formatting stays 100% idempotent and
+  introduces zero errors.
 
 ## [1.27.1] - 2026-12-16
 
@@ -1965,7 +2100,11 @@ For issues, feature requests, or questions:
 ---
 
 <!-- Release links. Versions without one were never tagged: 1.20.0, 1.14.0, 1.9.1, 1.8.0, 1.7.0, 1.6.0, 1.5.1, 1.5.0, 1.4.0, 1.3.1, 1.3.0, 1.2.5, 1.1.0, 0.4.0, 0.1.0. -->
-[Unreleased]: https://github.com/mahoskye/vs-code-ssl-formatter/compare/v1.25.2...HEAD
+[Unreleased]: https://github.com/mahoskye/vs-code-ssl-formatter/compare/v1.28.0...HEAD
+[1.28.0]: https://github.com/mahoskye/vs-code-ssl-formatter/compare/v1.27.1...v1.28.0
+[1.27.1]: https://github.com/mahoskye/vs-code-ssl-formatter/compare/v1.27.0...v1.27.1
+[1.27.0]: https://github.com/mahoskye/vs-code-ssl-formatter/compare/v1.26.0...v1.27.0
+[1.26.0]: https://github.com/mahoskye/vs-code-ssl-formatter/compare/v1.25.2...v1.26.0
 [1.25.2]: https://github.com/mahoskye/vs-code-ssl-formatter/compare/v1.25.1...v1.25.2
 [1.25.1]: https://github.com/mahoskye/vs-code-ssl-formatter/compare/v1.25.0...v1.25.1
 [1.25.0]: https://github.com/mahoskye/vs-code-ssl-formatter/compare/v1.24.0...v1.25.0

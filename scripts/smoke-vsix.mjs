@@ -16,8 +16,9 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { mkdtempSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const repoRoot = new URL("..", import.meta.url).pathname;
+const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 const pkg = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8"));
 
 // Resolve the VS Code CLI: $VSCODE_BIN, then `code` on PATH, then download a

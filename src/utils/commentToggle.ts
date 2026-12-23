@@ -10,27 +10,74 @@ function getIndent(line: string): string {
 	return match ? match[0] : "";
 }
 
-function isBlockComment(lines: string[]): boolean {
+function isWrapperBlockComment(lines: string[]): boolean {
 	if (lines.length < 2) {
 		return false;
 	}
 	const first = lines[0].trim();
 	const last = lines[lines.length - 1].trim();
 
-	// Check if first line starts with /* and last line ends with ;
-	if (!PATTERNS.COMMENT.MULTILINE_START.test(first) || !PATTERNS.COMMENT.MULTILINE_END.test(last)) {
+	// Only treat as a removable wrapper block comment when the first line is
+	// solely `/*` and the last line is solely `;` (the shape commentBlock emits).
+	// Hand-written multi-line comments with text on the first/last lines must
+	// never have those lines deleted.
+	if (first !== "/*" || last !== ";") {
 		return false;
 	}
 
-	// For a valid multi-line block comment, no intermediate line should end with ;
-	// (because ; terminates the comment in SSL)
-	for (let i = 0; i < lines.length - 1; i++) {
-		if (PATTERNS.COMMENT.MULTILINE_END.test(lines[i].trim())) {
+	// No intermediate line should contain `;` (which would have terminated the
+	// SSL comment before the closing line).
+	for (let i = 1; i < lines.length - 1; i++) {
+		if (lines[i].includes(";")) {
 			return false;
 		}
 	}
 
 	return true;
+}
+
+function isMultiLineSslComment(lines: string[]): boolean {
+	if (lines.length < 2) {
+		return false;
+	}
+	const first = lines[0].trim();
+	const last = lines[lines.length - 1].trim();
+	if (!PATTERNS.COMMENT.MULTILINE_START.test(first) || !PATTERNS.COMMENT.MULTILINE_END.test(last)) {
+		return false;
+	}
+	for (let i = 0; i < lines.length - 1; i++) {
+		if (lines[i].includes(";")) {
+			return false;
+		}
+	}
+	// If the last line contains an earlier `;` before the trailing `;`, live
+	// code follows the comment on that line (e.g. `   end ; x := 1;`), so it is
+	// not a pure multi-line comment.
+	if (last.indexOf(";") !== last.length - 1) {
+		return false;
+	}
+	return true;
+}
+
+function uncommentMultiLineSslComment(lines: string[]): string[] {
+	const result = [...lines];
+	// Strip leading `/*` (and one optional space) from the first line without dropping text.
+	const firstIndent = getIndent(result[0]);
+	let firstRest = result[0].trimStart().replace(PATTERNS.COMMENT.MULTILINE_START, "");
+	if (firstRest.startsWith(" ")) {
+		firstRest = firstRest.slice(1);
+	}
+	result[0] = firstIndent + firstRest;
+
+	// Strip trailing ` ;` or `;` from the last line without dropping text.
+	const lastIdx = result.length - 1;
+	const lastTrimmedEnd = result[lastIdx].trimEnd();
+	if (lastTrimmedEnd.endsWith(" ;")) {
+		result[lastIdx] = lastTrimmedEnd.slice(0, -2);
+	} else if (lastTrimmedEnd.endsWith(";")) {
+		result[lastIdx] = lastTrimmedEnd.slice(0, -1);
+	}
+	return result;
 }
 
 function isInlineComment(line: string): boolean {
@@ -107,8 +154,12 @@ export function toggleCommentLines(lines: string[]): ToggleResult {
 		return { lines, action: "commented" };
 	}
 
-	if (isBlockComment(lines)) {
+	if (isWrapperBlockComment(lines)) {
 		return { lines: lines.slice(1, -1), action: "uncommented" };
+	}
+
+	if (isMultiLineSslComment(lines)) {
+		return { lines: uncommentMultiLineSslComment(lines), action: "uncommented" };
 	}
 
 	// Check if all non-empty lines are inline comments

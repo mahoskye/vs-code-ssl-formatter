@@ -31,6 +31,10 @@ import {
 	MockTextDocument,
 	MockCodeActionKind,
 	MockCodeLens,
+	MockSelection,
+	MockCallHierarchyItem,
+	MockCallHierarchyIncomingCall,
+	MockCallHierarchyOutgoingCall,
 	MockCancellationTokenSource,
 	MockCancellationToken
 } from './helpers/mockVSCode';
@@ -50,8 +54,8 @@ const mockVscode = {
 	workspace: {
 		textDocuments: openDocuments,
 		configuration: createSSLConfig(),
-		getConfiguration(_section?: string): MockWorkspaceConfiguration {
-			return this.configuration;
+		getConfiguration(section?: string): MockWorkspaceConfiguration {
+			return this.configuration.scoped(section);
 		},
 		asRelativePath(pathOrUri: string | any, _includeWorkspaceFolder?: boolean): string {
 			if (typeof pathOrUri === 'string') {
@@ -62,7 +66,7 @@ const mockVscode = {
 			}
 			return String(pathOrUri);
 		},
-		applyEdit(edit: MockWorkspaceEdit): Thenable<boolean> {
+		applyEdit(edit: MockWorkspaceEdit): Promise<boolean> {
 			// Basic implementation: update document text in memory
 			// Iterate over changes in edit
 			for (const [uri, edits] of edit._changes) {
@@ -146,6 +150,10 @@ const mockVscode = {
 				name,
 				append: () => { },
 				appendLine: () => { },
+				debug: () => { },
+				info: () => { },
+				warn: () => { },
+				error: () => { },
 				clear: () => { },
 				show: () => { },
 				hide: () => { },
@@ -230,6 +238,10 @@ const mockVscode = {
 		}
 	},
 	CodeLens: MockCodeLens,
+	Selection: MockSelection,
+	CallHierarchyItem: MockCallHierarchyItem,
+	CallHierarchyIncomingCall: MockCallHierarchyIncomingCall,
+	CallHierarchyOutgoingCall: MockCallHierarchyOutgoingCall,
 	CancellationTokenSource: MockCancellationTokenSource,
 	CancellationToken: MockCancellationToken,
 
@@ -303,6 +315,10 @@ export const FoldingRangeKind = mockVscode.FoldingRangeKind;
 export const CodeActionKind = mockVscode.CodeActionKind;
 export const CodeAction = mockVscode.CodeAction;
 export const CodeLens = mockVscode.CodeLens;
+export const Selection = mockVscode.Selection;
+export const CallHierarchyItem = mockVscode.CallHierarchyItem;
+export const CallHierarchyIncomingCall = mockVscode.CallHierarchyIncomingCall;
+export const CallHierarchyOutgoingCall = mockVscode.CallHierarchyOutgoingCall;
 export const CancellationTokenSource = mockVscode.CancellationTokenSource;
 export const CancellationToken = mockVscode.CancellationToken;
 export const languages = mockVscode.languages;

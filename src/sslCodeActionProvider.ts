@@ -89,7 +89,7 @@ export class SSLCodeActionProvider implements vscode.CodeActionProvider {
 			// - Open the rule's docs page
 			// Only for diagnostics whose code is a known server rule slug.
 			if (LSP_SLUG_SET.has(code)) {
-				if (canSuppressForFile(document, code)) {
+				if (canSuppressForFile(document, diagnostic, code)) {
 					actions.push(createSuppressFileAction(document, diagnostic, code));
 				}
 				const docsAction = createOpenDocsAction(document, diagnostic, code);
@@ -558,17 +558,25 @@ function createNestedIifRefactor(
 	}
 	const fullLine = document.lineAt(lineNum).text;
 
-	// Match the simple assignment case: optional indent, identifier,
-	// `:=`, `IIF(<cond>, <then>, <else>)`, `;`.
+	// Match the simple assignment prefix: optional indent, identifier/member, `:=`, `IIF(`.
 	const assignMatch = fullLine.match(
-		/^(\s*)([\w:]+(?:\s*:\s*[\w]+)*)\s*:=\s*IIF\s*\(\s*([\s\S]+)\s*\)\s*;\s*$/i
+		/^(\s*)([\w:]+(?:\s*:\s*[\w]+)*)\s*:=\s*IIF\s*\(/i
 	);
 	if (!assignMatch) {
 		return undefined;
 	}
 	const indent = assignMatch[1];
 	const lhs = assignMatch[2];
-	const argsText = assignMatch[3];
+	const openParenIdx = assignMatch[0].length - 1;
+	const closeParenIdx = findMatchingCloseParen(fullLine, openParenIdx);
+	if (closeParenIdx < 0) {
+		return undefined;
+	}
+	// Only refactor when the entire RHS is this single IIF(...) call followed by `;`.
+	if (!/^\s*;\s*$/.test(fullLine.slice(closeParenIdx + 1))) {
+		return undefined;
+	}
+	const argsText = fullLine.slice(openParenIdx + 1, closeParenIdx);
 
 	// Split the IIF arguments at top-level commas.
 	const parts = splitTopLevelCommas(argsText);
@@ -576,6 +584,9 @@ function createNestedIifRefactor(
 		return undefined;
 	}
 	const [cond, thenExpr, elseExpr] = parts.map(s => s.trim());
+	if (!cond || !thenExpr || !elseExpr) {
+		return undefined;
+	}
 	const inner = indent + '\t';
 	const replacement =
 		`${indent}:IF ${cond};\n` +
@@ -600,43 +611,97 @@ function createNestedIifRefactor(
 	return fix;
 }
 
+function findMatchingCloseParen(text: string, openIdx: number): number {
+	let depth = 0;
+	let prevNonSpace = '';
+	for (let i = openIdx; i < text.length; i++) {
+		const ch = text[i];
+		if (ch === '/' && text[i + 1] === '*') {
+			const close = text.indexOf(';', i + 2);
+			if (close < 0) {
+				return -1;
+			}
+			i = close;
+			continue;
+		}
+		if (ch === '"' || ch === "'" || (ch === '[' && !/[\w)\]}"']/.test(prevNonSpace))) {
+			const end = scanStringEnd(text, i);
+			if (end >= text.length && text[text.length - 1] !== (ch === '[' ? ']' : ch)) {
+				return -1;
+			}
+			i = end - 1;
+			prevNonSpace = '"';
+			continue;
+		}
+		if (ch === '(') {
+			depth++;
+		} else if (ch === ')') {
+			depth--;
+			if (depth === 0) {
+				return i;
+			}
+			if (depth < 0) {
+				return -1;
+			}
+		}
+		if (!/\s/.test(ch)) {
+			prevNonSpace = ch;
+		}
+	}
+	return -1;
+}
+
 function splitTopLevelCommas(text: string): string[] {
 	const result: string[] = [];
 	let depth = 0;
-	let inString: string | null = null;
+	let prevNonSpace = '';
 	let buf = '';
 	for (let i = 0; i < text.length; i++) {
 		const ch = text[i];
-		if (inString) {
-			buf += ch;
-			if (ch === inString) {
-				inString = null;
-			}
+		if (ch === '/' && text[i + 1] === '*') {
+			const close = text.indexOf(';', i + 2);
+			const end = close < 0 ? text.length : close + 1;
+			buf += text.slice(i, end);
+			i = end - 1;
 			continue;
 		}
-		if (ch === '"' || ch === '\'') {
-			inString = ch;
-			buf += ch;
+		if (ch === '"' || ch === "'" || (ch === '[' && !/[\w)\]}"']/.test(prevNonSpace))) {
+			const end = scanStringEnd(text, i);
+			buf += text.slice(i, end);
+			i = end - 1;
+			prevNonSpace = '"';
 			continue;
 		}
 		if (ch === '(' || ch === '[' || ch === '{') {
 			depth++;
 			buf += ch;
+			prevNonSpace = ch;
 			continue;
 		}
 		if (ch === ')' || ch === ']' || ch === '}') {
 			depth--;
+			if (depth < 0) {
+				return [];
+			}
 			buf += ch;
+			prevNonSpace = ch;
 			continue;
 		}
 		if (ch === ',' && depth === 0) {
 			result.push(buf);
 			buf = '';
+			prevNonSpace = ch;
 			continue;
 		}
 		buf += ch;
+		if (!/\s/.test(ch)) {
+			prevNonSpace = ch;
+		}
 	}
-	if (buf.length > 0) {
+	if (depth !== 0) {
+		return [];
+	}
+	if (result.length > 0 || buf.length > 0) {
 		result.push(buf);
 	}
 	return result;
@@ -675,10 +740,7 @@ function createExitCaseAfterReturnFix(
 	if (/^\s*:EXITCASE\s*;?\s*$/i.test(lineText)) {
 		// Statement alone on its line — remove the whole line including
 		// its newline so the file doesn't grow stray blank lines.
-		fix.edit.delete(document.uri, new vscode.Range(
-			new vscode.Position(startLine, 0),
-			new vscode.Position(Math.min(startLine + 1, document.lineCount), 0)
-		));
+		fix.edit.delete(document.uri, wholeLines(document, startLine, startLine + 1));
 	} else {
 		// Extend through an immediately-following `;` (plus surrounding
 		// whitespace) on the same line.
@@ -741,19 +803,31 @@ function createInvalidLimsTypeExComparisonFix(
 		return undefined;
 	}
 	const inner = literal.slice(1, -1).trim().toUpperCase();
+	if (inner.length < 2) {
+		return undefined;
+	}
 
 	let best: string | undefined;
 	let bestDistance = Number.MAX_SAFE_INTEGER;
+	let tied = false;
 	for (const candidate of LIMS_TYPE_EX_RESULTS) {
+		const maxDist = Math.min(3, Math.floor(candidate.length / 2));
 		const d = levenshtein(inner, candidate);
+		if (d > maxDist) {
+			continue;
+		}
 		if (d < bestDistance) {
 			bestDistance = d;
 			best = candidate;
+			tied = false;
+		} else if (d === bestDistance) {
+			tied = true;
 		}
 	}
-	// Only suggest when the literal is a plausible near-miss ("NUMBER" →
-	// "NUMERIC" is distance 2); a wildly different string gets no rewrite.
-	if (!best || bestDistance > 3) {
+	// Only suggest when there is a single plausible near-miss ("NUMBER" →
+	// "NUMERIC" is distance 3 on a 7-char candidate, whereas short strings like
+	// "FOO", "NUM", or "BOOL" must never falsely map to "NIL").
+	if (!best || tied) {
 		return undefined;
 	}
 
@@ -783,12 +857,340 @@ const SERVER_FILE_SUPPRESSED = new Set(['script_size_ceiling', 'script_size_revi
  *
  * Not for the size rules, where the server's own suppression is this same
  * edit, nor for `internal_error`, a server failure rather than a rule.
+ *
+ * Also omitted where starlims-lsp v0.36.0 already falls back to file-level
+ * suppression ("Suppress '<code>' in this file") because a line comment cannot
+ * stand above the diagnostic line: interior lines of multi-line strings,
+ * comments, `:REGION` bodies or `{|...| ...}` code blocks, lines inside or
+ * closing `:BEGININLINECODE`, and `:PROCEDURE` lines preceded by an inline
+ * visibility annotation that shares its line with code.
  */
-function canSuppressForFile(document: vscode.TextDocument, slug: string): boolean {
+function canSuppressForFile(
+	document: vscode.TextDocument,
+	diagnostic: vscode.Diagnostic,
+	slug: string
+): boolean {
 	if (slug === 'internal_error' || SERVER_FILE_SUPPRESSED.has(slug)) {
 		return false;
 	}
-	return !/\.ds(?:\.txt)?$/i.test(document.fileName);
+	if (/\.ds(?:\.txt)?$/i.test(document.fileName)) {
+		return false;
+	}
+	return !serverOffersFileSuppression(document, diagnostic.range.start.line);
+}
+
+/**
+ * Returns true when starlims-lsp v0.36.0's own suppression quick fix already
+ * emits the file-level form (`/* @ssl-disable <slug>;`) for `targetLine`, so
+ * the extension does not offer a duplicate file-suppression action alongside it.
+ */
+function serverOffersFileSuppression(document: vscode.TextDocument, targetLine: number): boolean {
+	if (targetLine < 0 || targetLine >= document.lineCount) {
+		return false;
+	}
+
+	// Check inline visibility annotation (`/*@private;` / `/*@protected;`) sharing
+	// its line with preceding code directly above a `:PROCEDURE` line.
+	if (targetLine > 0 && /^\s*:PROCEDURE\b/i.test(document.lineAt(targetLine).text)) {
+		if (lineHasInlineVisibilityAnnotation(document.lineAt(targetLine - 1).text)) {
+			return true;
+		}
+	}
+
+	const text = document.getText();
+	let pos = 0;
+	let line = 0;
+	let prevKind: 'word' | 'string' | 'punct' | 'other' = 'other';
+	let prevText = '';
+	let prevEnd = -1;
+
+	const countNewlines = (from: number, to: number): number => {
+		let count = 0;
+		for (let i = from; i < to; i++) {
+			if (text[i] === '\n') {
+				count++;
+			} else if (text[i] === '\r' && text[i + 1] !== '\n') {
+				count++;
+			}
+		}
+		return count;
+	};
+
+	while (pos < text.length && line <= targetLine) {
+		const ch = text[pos];
+
+		if (ch === '\r') {
+			line++;
+			pos += text[pos + 1] === '\n' ? 2 : 1;
+			continue;
+		}
+		if (ch === '\n') {
+			line++;
+			pos++;
+			continue;
+		}
+		if (ch === ' ' || ch === '\t') {
+			pos++;
+			continue;
+		}
+
+		// Block comment `/* ... ;`
+		if (ch === '/' && text[pos + 1] === '*') {
+			const startLine = line;
+			const close = text.indexOf(';', pos + 2);
+			const endPos = close < 0 ? text.length : close + 1;
+			const endLine = startLine + countNewlines(pos, endPos);
+			if (startLine < targetLine && targetLine <= endLine) {
+				return true;
+			}
+			line = endLine;
+			pos = endPos;
+			continue;
+		}
+
+		// String literal: `"..."`, `'...'`, or `[...]` when not a subscript
+		const endsValue = prevKind === 'word' || prevKind === 'string' ||
+			prevText === ')' || prevText === ']' || prevText === '}';
+		if (ch === '"' || ch === "'" || (ch === '[' && !endsValue)) {
+			const startLine = line;
+			const endPos = scanStringEnd(text, pos);
+			const endLine = startLine + countNewlines(pos, endPos);
+			if (startLine < targetLine && targetLine <= endLine) {
+				return true;
+			}
+			line = endLine;
+			pos = endPos;
+			prevKind = 'string';
+			prevText = '';
+			prevEnd = endPos;
+			continue;
+		}
+
+		// Code block `{|...| ...}`
+		if (ch === '{' && startsCodeBlock(text, pos)) {
+			const startLine = line;
+			const endPos = scanCodeBlockEnd(text, pos);
+			const endLine = startLine + countNewlines(pos, endPos);
+			if (startLine < targetLine && targetLine <= endLine) {
+				return true;
+			}
+			line = endLine;
+			pos = endPos;
+			prevKind = 'punct';
+			prevText = '}';
+			prevEnd = endPos;
+			continue;
+		}
+
+		// Colon keyword (not member access like `o:Prop`)
+		const isMember = prevEnd === pos && (prevKind === 'word' || prevText === ')' || prevText === ']');
+		if (ch === ':' && /[A-Za-z_]/.test(text[pos + 1] ?? '') && !isMember) {
+			let end = pos + 2;
+			while (end < text.length && /\w/.test(text[end])) {
+				end++;
+			}
+			const kw = text.slice(pos + 1, end).toUpperCase();
+			if (kw === 'REGION') {
+				// Skip to the header's `;`, then skip the raw body to `:ENDREGION`
+				const semi = findHeaderSemicolon(text, end);
+				if (semi >= 0) {
+					line += countNewlines(pos, semi + 1);
+					const bodyStartLine = line;
+					const bodyStart = semi + 1;
+					const endReg = /:ENDREGION\s*;/gi;
+					endReg.lastIndex = bodyStart;
+					const m = endReg.exec(text);
+					const bodyEnd = m ? m.index : text.length;
+					const bodyEndLine = bodyStartLine + countNewlines(bodyStart, bodyEnd);
+					if (bodyStartLine < targetLine && targetLine <= bodyEndLine) {
+						return true;
+					}
+					line = bodyEndLine;
+					pos = bodyEnd;
+					prevKind = 'other';
+					prevText = '';
+					prevEnd = -1;
+					continue;
+				}
+			} else if (kw === 'BEGININLINECODE') {
+				// Skip to the header's `;`, then treat the body as raw text up to `:ENDINLINECODE;`
+				const semi = findHeaderSemicolon(text, end);
+				if (semi >= 0) {
+					line += countNewlines(pos, semi + 1);
+					const bodyStartLine = line;
+					const bodyStart = semi + 1;
+					const endInline = /:ENDINLINECODE\s*;/gi;
+					endInline.lastIndex = bodyStart;
+					const m = endInline.exec(text);
+					const closerStart = m ? m.index : text.length;
+					const closerEnd = m ? m.index + m[0].length : text.length;
+					const endLine = bodyStartLine + countNewlines(bodyStart, closerStart);
+					// Any interior body line OR any line containing `:ENDINLINECODE`
+					// (including single-line `:BEGININLINECODE Q; body :ENDINLINECODE; ...`).
+					if ((bodyStartLine < targetLine && targetLine <= endLine) || (m && endLine === targetLine)) {
+						return true;
+					}
+					line = endLine + countNewlines(closerStart, closerEnd);
+					pos = closerEnd;
+					prevKind = 'other';
+					prevText = '';
+					prevEnd = -1;
+					continue;
+				}
+			} else if (kw === 'ENDINLINECODE') {
+				if (line === targetLine) {
+					return true;
+				}
+			}
+			prevKind = 'other';
+			prevText = `:${kw}`;
+			prevEnd = end;
+			pos = end;
+			continue;
+		}
+
+		if (/\w/.test(ch)) {
+			let end = pos + 1;
+			while (end < text.length && /\w/.test(text[end])) {
+				end++;
+			}
+			prevKind = 'word';
+			prevText = text.slice(pos, end);
+			prevEnd = end;
+			pos = end;
+			continue;
+		}
+
+		prevKind = 'punct';
+		prevText = ch;
+		prevEnd = pos + 1;
+		pos++;
+	}
+
+	return false;
+}
+
+function lineHasInlineVisibilityAnnotation(lineText: string): boolean {
+	let i = 0;
+	let sawCode = false;
+	while (i < lineText.length) {
+		const ch = lineText[i];
+		if (/\s/.test(ch)) {
+			i++;
+			continue;
+		}
+		if (ch === '/' && lineText[i + 1] === '*') {
+			const close = lineText.indexOf(';', i + 2);
+			if (close < 0) {
+				return false;
+			}
+			const comment = lineText.slice(i, close + 1);
+			const rest = lineText.slice(close + 1).trim();
+			if (sawCode && rest === '' && /^\/\*\s*@(?:private|protected)\s*;$/i.test(comment)) {
+				return true;
+			}
+			i = close + 1;
+			continue;
+		}
+		if (ch === '"' || ch === "'") {
+			sawCode = true;
+			i = scanStringEnd(lineText, i);
+			continue;
+		}
+		sawCode = true;
+		i++;
+	}
+	return false;
+}
+
+function findHeaderSemicolon(text: string, start: number): number {
+	let i = start;
+	while (i < text.length) {
+		const ch = text[i];
+		if (ch === ';') {
+			return i;
+		}
+		if (ch === '"' || ch === "'" || ch === '[') {
+			i = scanStringEnd(text, i);
+			continue;
+		}
+		if (ch === '/' && text[i + 1] === '*') {
+			const close = text.indexOf(';', i + 2);
+			i = close < 0 ? text.length : close + 1;
+			continue;
+		}
+		i++;
+	}
+	return -1;
+}
+
+function scanStringEnd(text: string, start: number): number {
+	const close = text[start] === '[' ? ']' : text[start];
+	let nested = false;
+	for (let i = start + 1; i < text.length; i++) {
+		if (close === ']' && text[i] === '[') {
+			nested = true;
+		} else if (text[i] === close) {
+			if (!nested) {
+				return i + 1;
+			}
+			nested = false;
+		}
+	}
+	return text.length;
+}
+
+function startsCodeBlock(text: string, bracePos: number): boolean {
+	let i = bracePos + 1;
+	while (i < text.length) {
+		const ch = text[i];
+		if (/\s/.test(ch)) {
+			i++;
+			continue;
+		}
+		if (ch === '/' && text[i + 1] === '*') {
+			const close = text.indexOf(';', i + 2);
+			if (close < 0) {
+				return false;
+			}
+			i = close + 1;
+			continue;
+		}
+		return ch === '|';
+	}
+	return false;
+}
+
+function scanCodeBlockEnd(text: string, bracePos: number): number {
+	let depth = 0;
+	let i = bracePos;
+	let prevNonSpace = '';
+	while (i < text.length) {
+		const ch = text[i];
+		if (ch === '/' && text[i + 1] === '*') {
+			const close = text.indexOf(';', i + 2);
+			i = close < 0 ? text.length : close + 1;
+			continue;
+		}
+		if (ch === '"' || ch === "'" || (ch === '[' && !/[\w)\]}"']/.test(prevNonSpace))) {
+			i = scanStringEnd(text, i);
+			prevNonSpace = '"';
+			continue;
+		}
+		if (ch === '{') {
+			depth++;
+		} else if (ch === '}') {
+			depth--;
+			if (depth === 0) {
+				return i + 1;
+			}
+		}
+		if (!/\s/.test(ch)) {
+			prevNonSpace = ch;
+		}
+		i++;
+	}
+	return text.length;
 }
 
 /**
@@ -840,13 +1242,13 @@ function createOpenDocsAction(
 	if (!elementName) {
 		return undefined;
 	}
-	const category = inferCategoryFromSlug(slug);
-	if (!category) {
+	const target = resolveDocsTarget(slug, elementName);
+	if (!target) {
 		return undefined;
 	}
 
-	// ssl-docs URLs follow content/reference/<category>/<name>.md.
-	const url = `https://github.com/mahoskye/starlims-ssl-reference/blob/main/content/reference/${category}/${encodeURIComponent(elementName)}.md`;
+	// ssl-docs URLs follow content/reference/<category>/<page>.md.
+	const url = `https://github.com/mahoskye/starlims-ssl-reference/blob/main/content/reference/${target.category}/${encodeURIComponent(target.page)}.md`;
 
 	const fix = new vscode.CodeAction(
 		`Show docs for '${elementName}'`,
@@ -870,22 +1272,92 @@ function extractElementName(message: string): string | undefined {
 	return m ? m[1] : undefined;
 }
 
-function inferCategoryFromSlug(slug: string): string | undefined {
+const SPECIAL_FORM_SLUGS = new Set([
+	'base_outside_class',
+	'base_requires_inherit',
+	'base_standalone',
+	'constructor_outside_class',
+	'me_outside_class',
+]);
+
+const SPECIAL_FORM_PAGES = new Set(['base', 'constructor', 'me']);
+const LOGICAL_OPERATOR_PAGES = new Set(['and', 'or', 'not']);
+
+const BUILTIN_CLASS_CANONICAL = new Map<string, string>([
+	'AzureStorage', 'BatchSupport', 'CDataColumn', 'CDataColumns', 'CDataField',
+	'CDataRow', 'CDataTable', 'Email', 'EnterpriseExporter', 'FtpsClient',
+	'HtmlConverter', 'PatcherSupport', 'PdfSupport', 'RegSetup', 'SDMS',
+	'SDMSDocUploader', 'SQLConnection', 'SSLBaseDictionary', 'SSLCodeProvider',
+	'SSLDataset', 'SSLError', 'SSLExpando', 'SSLIntDictionary', 'SSLRegex',
+	'SSLSQLError', 'SSLStringDictionary', 'Sequence', 'TablesImport', 'WebServices'
+].map(name => [name.toLowerCase(), name]));
+
+/**
+ * Slugs whose diagnostic messages quote user identifiers or invalid/non-existent
+ * tokens rather than documented SSL reference elements. Skipping them avoids
+ * offering guaranteed-404 "Show docs" links.
+ */
+const DOCS_SLUGS_WITHOUT_ELEMENT = new Set([
+	'class_member_order',
+	'class_name_collision',
+	'class_or_script',
+	'direct_procedure_call',
+	'doproc_in_class',
+	'duplicate_procedure',
+	'endclass_invalid',
+	'glued_logical_operator',
+	'include_in_procedure',
+	'invalid_operator_sequence',
+	'invalid_sql_param',
+	'mixed_type_operator',
+	'not_preferred_operator',
+	'one_class_per_file',
+	'procedure_declaration_syntax',
+	'procedure_length_review',
+	'unknown_keyword',
+	'unknown_procedure',
+]);
+
+const CANONICAL_DOC_FUNCTIONS = new Map<string, string>([
+	'CreateUdObject', 'DoProc', 'ExecFunction', 'GetDataSet', 'GetDataSetEx',
+	'GetDataSetWithSchemaFromSelect', 'GetDataSetXMLFromSelect', 'GetNETDataSet',
+	'GetSSLDataset', 'GetTables', 'IIf', 'LSearch', 'LSelect', 'LSelect1',
+	'LSelectC', 'LimsTypeEx', 'RaiseError', 'RunDS', 'RunSQL', 'SQLExecute',
+	'XmlExportSql'
+].map(name => [name.toLowerCase(), name]));
+
+function canonicalDocFunction(name: string): string {
+	return CANONICAL_DOC_FUNCTIONS.get(name.toLowerCase()) ?? name;
+}
+
+function resolveDocsTarget(slug: string, elementName: string): { category: string; page: string } | undefined {
+	if (DOCS_SLUGS_WITHOUT_ELEMENT.has(slug)) {
+		return undefined;
+	}
+	if (SPECIAL_FORM_SLUGS.has(slug)) {
+		const lower = elementName.toLowerCase();
+		return SPECIAL_FORM_PAGES.has(lower) ? { category: 'special-forms', page: lower } : undefined;
+	}
+	if (slug === 'bare_logical_operator') {
+		const lower = elementName.toLowerCase();
+		return LOGICAL_OPERATOR_PAGES.has(lower) ? { category: 'operators', page: lower } : undefined;
+	}
 	// Slug name fragments map to ssl-docs categories. Order matters — check
 	// the more specific fragments first ('execfunction_class_target' names
 	// the ExecFunction function even though the slug mentions class files).
-	if (slug.includes('execfunction')) { return 'functions'; }
-	if (slug.includes('class')) { return 'classes'; }
-	if (slug.includes('keyword')) { return 'keywords'; }
-	if (slug.includes('operator')) { return 'operators'; }
+	if (slug.includes('execfunction')) { return { category: 'functions', page: canonicalDocFunction(elementName) }; }
+	if (slug.includes('class')) {
+		const canonical = BUILTIN_CLASS_CANONICAL.get(elementName.toLowerCase());
+		return canonical ? { category: 'classes', page: canonical } : undefined;
+	}
+	if (slug.includes('keyword')) { return { category: 'keywords', page: elementName.toUpperCase() }; }
 	if (
 		slug.includes('function') ||
-		slug.includes('procedure') ||
 		slug.includes('raiseerror') ||
 		slug.includes('sql_param') ||
 		slug.includes('udobject_array_in_clause')
 	) {
-		return 'functions';
+		return { category: 'functions', page: canonicalDocFunction(elementName) };
 	}
 	return undefined;
 }

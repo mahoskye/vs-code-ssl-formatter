@@ -26,14 +26,20 @@ export function replaceRetiredValue<T>(key: string, value: T): T {
     return match ? (match.replacement as unknown as T) : value;
 }
 
-type Scope = "globalValue" | "workspaceValue" | "workspaceFolderValue";
+type Scope =
+    | "globalValue"
+    | "workspaceValue"
+    | "workspaceFolderValue"
+    | "globalLanguageValue"
+    | "workspaceLanguageValue"
+    | "workspaceFolderLanguageValue";
 
 /**
  * Rewrites any stored retired value to its replacement, at every scope where
- * it is set (user, workspace, and each workspace folder), and tells the user
- * once per activation. Failures are logged and otherwise ignored: callers map
- * retired values with `replaceRetiredValue` before using them, so an
- * unmigrated value still behaves correctly.
+ * it is set (user, workspace, workspace folders, and `[ssl]` language-scoped
+ * overrides), and tells the user once per activation. Failures are logged and
+ * otherwise ignored: callers map retired values with `replaceRetiredValue`
+ * before using them, so an unmigrated value still behaves correctly.
  */
 export async function migrateRetiredSettings(): Promise<void> {
     const migrated: string[] = [];
@@ -42,14 +48,15 @@ export async function migrateRetiredSettings(): Promise<void> {
         config: vscode.WorkspaceConfiguration,
         scope: Scope,
         target: vscode.ConfigurationTarget,
-        where: string
+        where: string,
+        overrideInLanguage = false
     ): Promise<void> => {
         for (const { key, retired, replacement } of RETIRED_VALUES) {
             if (config.inspect(key)?.[scope] !== retired) {
                 continue;
             }
             try {
-                await config.update(key, replacement, target);
+                await config.update(key, replacement, target, overrideInLanguage);
                 migrated.push(`ssl.${key}: "${retired}" → "${replacement}" (${where})`);
             } catch (error) {
                 const message = error instanceof Error ? error.message : String(error);
@@ -61,12 +68,24 @@ export async function migrateRetiredSettings(): Promise<void> {
     const config = vscode.workspace.getConfiguration("ssl");
     await migrate(config, "globalValue", vscode.ConfigurationTarget.Global, "user");
     await migrate(config, "workspaceValue", vscode.ConfigurationTarget.Workspace, "workspace");
+
+    const langConfig = vscode.workspace.getConfiguration("ssl", { languageId: "ssl" });
+    await migrate(langConfig, "globalLanguageValue", vscode.ConfigurationTarget.Global, "user [ssl]", true);
+    await migrate(langConfig, "workspaceLanguageValue", vscode.ConfigurationTarget.Workspace, "workspace [ssl]", true);
+
     for (const folder of vscode.workspace.workspaceFolders ?? []) {
         await migrate(
             vscode.workspace.getConfiguration("ssl", folder.uri),
             "workspaceFolderValue",
             vscode.ConfigurationTarget.WorkspaceFolder,
             `folder ${folder.name}`
+        );
+        await migrate(
+            vscode.workspace.getConfiguration("ssl", { uri: folder.uri, languageId: "ssl" }),
+            "workspaceFolderLanguageValue",
+            vscode.ConfigurationTarget.WorkspaceFolder,
+            `folder ${folder.name} [ssl]`,
+            true
         );
     }
 
