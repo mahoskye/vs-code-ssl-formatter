@@ -5,6 +5,10 @@ export interface BlockFamily {
     openerKeyword: RegExp;
     closerKeyword: RegExp;
     closerText: string;
+    /** Raw-body blocks (`:REGION`, `:BEGININLINECODE`) open at their header `;` even with same-line body text. */
+    rawBodyOpener?: RegExp;
+    /** Raw-body blocks (`:REGION`, `:BEGININLINECODE`) close at their first `;`-terminated closer even mid-line. */
+    rawBodyCloser?: RegExp;
 }
 
 export const FAMILIES: ReadonlyArray<BlockFamily> = [
@@ -47,8 +51,18 @@ export const FAMILIES: ReadonlyArray<BlockFamily> = [
     {
         openerLine: /^\s*:REGION\b.*;\s*$/i,
         openerKeyword: /^\s*:REGION\b/i,
-        closerKeyword: /^\s*:ENDREGION\b/i,
+        closerKeyword: /^\s*:ENDREGION[ \t]*;/i,
         closerText: ":ENDREGION;",
+        rawBodyOpener: /^\s*:REGION\b[^;]*;/i,
+        rawBodyCloser: /:ENDREGION[ \t]*;/i,
+    },
+    {
+        openerLine: /^\s*:BEGININLINECODE\b.*;\s*$/i,
+        openerKeyword: /^\s*:BEGININLINECODE\b/i,
+        closerKeyword: /^\s*:ENDINLINECODE[ \t]*;/i,
+        closerText: ":ENDINLINECODE;",
+        rawBodyOpener: /^\s*:BEGININLINECODE\b[^;]*;/i,
+        rawBodyCloser: /:ENDINLINECODE[ \t]*;/i,
     },
 ];
 
@@ -85,35 +99,82 @@ export function leadingIndent(line: string): string {
  */
 export function classifyLineStarts(lines: ReadonlyArray<string>): boolean[] {
     const startsInCode: boolean[] = new Array(lines.length);
-    type State = "code" | "comment" | "string-d" | "string-s";
+    type State = "code" | "comment" | "string-d" | "string-s" | "region" | "inline";
     let state: State = "code";
 
     for (let i = 0; i < lines.length; i++) {
-        startsInCode[i] = state === "code";
         const line = lines[i];
-        for (let j = 0; j < line.length; j++) {
+        let j = 0;
+
+        if (state === "region" || state === "inline") {
+            const closerRe = state === "region" ? /:ENDREGION[ \t]*;/i : /:ENDINLINECODE[ \t]*;/i;
+            const closeMatch = closerRe.exec(line);
+            if (!closeMatch) {
+                startsInCode[i] = false;
+                continue;
+            }
+            startsInCode[i] = line.slice(0, closeMatch.index).trim().length === 0;
+            state = "code";
+            j = closeMatch.index + closeMatch[0].length;
+        } else {
+            startsInCode[i] = state === "code";
+        }
+
+        while (j < line.length) {
             const c = line[j];
             if (state === "code") {
                 if (c === "/" && line[j + 1] === "*") {
                     state = "comment";
-                    j++; // skip the '*'
-                } else if (c === '"') {
-                    state = "string-d";
-                } else if (c === "'") {
-                    state = "string-s";
+                    j += 2;
+                    continue;
                 }
+                if (c === '"') {
+                    state = "string-d";
+                    j++;
+                    continue;
+                }
+                if (c === "'") {
+                    state = "string-s";
+                    j++;
+                    continue;
+                }
+                // Handle `:REGION ...;` and `:BEGININLINECODE ...;` anywhere in SSL
+                // code (including after a comment or statement on the same line),
+                // while ignoring member access like `oObj:Region := 1;`.
+                if (c === ":" && (j === 0 || !/[A-Za-z0-9_)\]]/.test(line[j - 1]))) {
+                    const rest = line.slice(j);
+                    const regionOpen = /^:REGION\b[^;]*;/i.exec(rest);
+                    const inlineOpen = regionOpen ? null : /^:BEGININLINECODE\b[^;]*;/i.exec(rest);
+                    const openMatch = regionOpen ?? inlineOpen;
+                    if (openMatch) {
+                        const isRegion = regionOpen !== null;
+                        const afterHead = j + openMatch[0].length;
+                        const closerRe = isRegion ? /:ENDREGION[ \t]*;/i : /:ENDINLINECODE[ \t]*;/i;
+                        const closeMatch = closerRe.exec(line.slice(afterHead));
+                        if (!closeMatch) {
+                            state = isRegion ? "region" : "inline";
+                            break;
+                        }
+                        j = afterHead + closeMatch.index + closeMatch[0].length;
+                        continue;
+                    }
+                }
+                j++;
             } else if (state === "comment") {
                 if (c === ";") {
                     state = "code";
                 }
+                j++;
             } else if (state === "string-d") {
                 if (c === '"') {
                     state = "code";
                 }
+                j++;
             } else if (state === "string-s") {
                 if (c === "'") {
                     state = "code";
                 }
+                j++;
             }
         }
     }
@@ -138,6 +199,32 @@ function closerAlreadyExistsInLines(
     openerLineNumber: number,
     startsInCode?: ReadonlyArray<boolean>
 ): boolean {
+    if (family.rawBodyCloser && family.rawBodyOpener) {
+        let balance = 1;
+        for (let i = openerLineNumber + 1; i < lines.length; i++) {
+            const line = lines[i];
+            const openMatch = family.rawBodyOpener.exec(line);
+            const opens = openMatch !== null;
+            const closes = opens
+                ? family.rawBodyCloser.test(line.slice(openMatch[0].length))
+                : family.rawBodyCloser.test(line);
+            if (opens && closes) {
+                continue;
+            }
+            if (closes) {
+                balance--;
+                if (balance === 0) {
+                    return true;
+                }
+                continue;
+            }
+            if (opens) {
+                balance++;
+            }
+        }
+        return false;
+    }
+
     const codeMask = startsInCode ?? classifyLineStarts(lines);
     let balance = 1;
     for (let i = openerLineNumber + 1; i < lines.length; i++) {
@@ -190,8 +277,24 @@ export function decideBlockCloser(
     if (!family) {
         return null;
     }
-    // If the opener line itself starts INSIDE a string or comment that
-    // began earlier, the `:IF` (or other keyword) is literal text, not a
+    // Single-line already-closed block (e.g. `:IF bOk; x := 1; :ENDIF;` or `:BEGININLINECODE Q;SELECT 1:ENDINLINECODE;`).
+    if (family.rawBodyCloser) {
+        if (family.rawBodyCloser.test(openerLine)) {
+            return null;
+        }
+    } else {
+        const closerToken = new RegExp(`(?:^|[\\s;])${family.closerText.slice(0, -1)}\\b`, "i");
+        if (closerToken.test(openerLine)) {
+            return null;
+        }
+    }
+    // Pressing Enter mid-line leaves trailing text on the new cursor line;
+    // inserting a closer there would glue it ahead of that text.
+    if (cursorLine < lines.length && lines[cursorLine].trim().length > 0) {
+        return null;
+    }
+    // If the opener line itself starts INSIDE a string, comment, region, or
+    // inline-code body that began earlier, the keyword is literal text, not a
     // block header. Don't insert.
     const codeMask = classifyLineStarts(lines);
     if (!codeMask[openerLineNumber]) {

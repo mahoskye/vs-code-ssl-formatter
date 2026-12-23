@@ -40,14 +40,11 @@ export async function activate(context: vscode.ExtensionContext) {
     context.subscriptions.push(
         vscode.commands.registerCommand("ssl.restartLanguageServer", async () => {
             try {
-                if (isClientRunning()) {
-                    await restartClient(context);
-                    vscode.window.showInformationMessage("SSL Language Server restarted");
-                } else {
-                    await stopClient();
-                    await startClient(context);
-                    vscode.window.showInformationMessage("SSL Language Server started");
-                }
+                const wasRunning = isClientRunning();
+                await restartClient(context);
+                vscode.window.showInformationMessage(
+                    wasRunning ? "SSL Language Server restarted" : "SSL Language Server started"
+                );
             } catch (error) {
                 reportStartFailure(error);
             } finally {
@@ -64,28 +61,66 @@ export async function activate(context: vscode.ExtensionContext) {
     }
     refreshStatusBar();
 
-    // Format on save (ssl.format.formatOnSave) runs the server's formatter.
+    // Format on save (ssl.format.formatOnSave) runs the server's formatter via
+    // executeFormatDocumentProvider so Save All and background editors are
+    // formatted cleanly and workspace-folder settings are respected.
     context.subscriptions.push(
         vscode.workspace.onWillSaveTextDocument(event => {
-            const formatConfig = vscode.workspace.getConfiguration("ssl");
-            const formatOnSave = formatConfig.get<boolean>("format.formatOnSave", false);
-
-            if (event.document.languageId === "ssl" && formatOnSave) {
-                const editor = vscode.window.activeTextEditor;
-                if (editor && editor.document === event.document) {
-                    event.waitUntil(
-                        vscode.commands.executeCommand("editor.action.formatDocument")
-                    );
-                }
+            if (event.document.languageId !== "ssl") {
+                return;
             }
+            const formatConfig = vscode.workspace.getConfiguration("ssl", event.document);
+            const formatOnSave = formatConfig.get<boolean>("format.formatOnSave", false);
+            if (!formatOnSave) {
+                return;
+            }
+            const indentStyle = formatConfig.get<string>("format.indentStyle", "tab");
+            const editorConfig = vscode.workspace.getConfiguration("editor", event.document);
+            const tabSizeValue = editorConfig.get<number | string>("tabSize", 4);
+            const tabSize = typeof tabSizeValue === "number" ? tabSizeValue : 4;
+            const indentWidth = formatConfig.get<number>("format.indentWidth", 1);
+            const options: vscode.FormattingOptions = {
+                insertSpaces: indentStyle === "space",
+                tabSize: indentStyle === "space" ? indentWidth : tabSize
+            };
+            event.waitUntil(
+                Promise.resolve(
+                    vscode.commands.executeCommand<vscode.TextEdit[]>(
+                        "vscode.executeFormatDocumentProvider",
+                        event.document.uri,
+                        options
+                    )
+                ).then(edits => edits ?? [], () => [])
+            );
         })
     );
 
     context.subscriptions.push(
         vscode.commands.registerCommand("ssl.toggleInlayHints", async () => {
-            const config = vscode.workspace.getConfiguration("ssl");
+            const activeDoc = vscode.window.activeTextEditor?.document;
+            const scope: vscode.ConfigurationScope = activeDoc?.languageId === "ssl"
+                ? activeDoc
+                : { uri: activeDoc?.uri, languageId: "ssl" };
+            const config = vscode.workspace.getConfiguration("ssl", scope);
             const currentValue = config.get<boolean>("intellisense.inlayHints.enabled", true);
-            await config.update("intellisense.inlayHints.enabled", !currentValue, vscode.ConfigurationTarget.Global);
+            const inspected = config.inspect<boolean>("intellisense.inlayHints.enabled");
+            let target = vscode.ConfigurationTarget.Global;
+            let overrideInLanguage = false;
+            if (inspected?.workspaceFolderLanguageValue !== undefined) {
+                target = vscode.ConfigurationTarget.WorkspaceFolder;
+                overrideInLanguage = true;
+            } else if (inspected?.workspaceFolderValue !== undefined) {
+                target = vscode.ConfigurationTarget.WorkspaceFolder;
+            } else if (inspected?.workspaceLanguageValue !== undefined) {
+                target = vscode.ConfigurationTarget.Workspace;
+                overrideInLanguage = true;
+            } else if (inspected?.workspaceValue !== undefined) {
+                target = vscode.ConfigurationTarget.Workspace;
+            } else if (inspected?.globalLanguageValue !== undefined) {
+                target = vscode.ConfigurationTarget.Global;
+                overrideInLanguage = true;
+            }
+            await config.update("intellisense.inlayHints.enabled", !currentValue, target, overrideInLanguage);
             const status = !currentValue ? "enabled" : "disabled";
             vscode.window.showInformationMessage(`SSL Inlay Hints ${status}`);
         })
@@ -102,11 +137,17 @@ export async function activate(context: vscode.ExtensionContext) {
     // CodeLens reference counts (not provided by the server)
     const codeLensProvider = new SSLCodeLensProvider();
     context.subscriptions.push(
-        vscode.languages.registerCodeLensProvider(documentSelector, codeLensProvider)
-    );
-    context.subscriptions.push(
-        vscode.workspace.onDidChangeTextDocument(() => {
-            codeLensProvider.refresh();
+        codeLensProvider,
+        vscode.languages.registerCodeLensProvider(documentSelector, codeLensProvider),
+        vscode.workspace.onDidChangeTextDocument(event => {
+            if (event.document.languageId === "ssl") {
+                codeLensProvider.refresh();
+            }
+        }),
+        vscode.workspace.onDidChangeConfiguration(event => {
+            if (event.affectsConfiguration("ssl.intellisense.codeLens.enabled")) {
+                codeLensProvider.refresh();
+            }
         })
     );
 

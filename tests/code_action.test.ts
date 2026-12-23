@@ -180,21 +180,43 @@ describe('Code Actions: v1.7.0 additions', () => {
         );
     });
 
-    it('universal: open docs action targets ssl-docs URL when message names an element', async function () {
-        const doc = await openDoc(`:PROCEDURE T;\n\tDoProc("X", {});\n:ENDPROC;\n`);
+    it('universal: open docs action targets ssl-docs URL when message names a reference element', async function () {
+        const doc = await openDoc(`:PROCEDURE T;\n\tRunSQL("SELECT ?nId? FROM t");\n:ENDPROC;\n`);
         const range = new vscode.Range(1, 1, 1, 7);
-        // direct_procedure_call is in the slug list; the heuristic infers
-        // category=functions from the "procedure_call" fragment.
-        const diag = diagnostic(range, "Custom procedure 'X' must be invoked via DoProc", 'direct_procedure_call');
+        const diag = diagnostic(range, "Function 'RunSQL' does not support ?name? SQL placeholders", 'named_sql_param_unsupported');
 
         const provider = new SSLCodeActionProvider();
         const actions = provider.provideCodeActions(doc, range, context(diag), {} as vscode.CancellationToken);
-        const fix = actions.find(a => a.title.startsWith("Show docs for 'X'"));
+        const fix = actions.find(a => a.title.startsWith("Show docs for 'RunSQL'"));
         assert.ok(fix, `expected docs link action; got titles: ${actions.map(a => a.title).join(', ')}`);
         assert.strictEqual(fix.command?.command, 'vscode.open');
         const target = (fix.command?.arguments?.[0] as vscode.Uri).toString();
-        assert.ok(target.includes('content/reference/functions/X.md'),
+        assert.ok(target.includes('content/reference/functions/RunSQL.md'),
             `expected docs URL, got: ${target}`);
+    });
+
+    it('universal: open docs normalizes operators, special-forms, and built-in class casing to valid reference paths', async function () {
+        const doc = await openDoc('nA := 1;\n');
+        const range = new vscode.Range(0, 0, 0, 2);
+        const provider = new SSLCodeActionProvider();
+
+        const cases: Array<[string, string, string]> = [
+            ['bare_logical_operator', "Bare logical operator 'AND' must be written '.AND.'", 'content/reference/operators/and.md'],
+            ['constructor_outside_class', "'Constructor' is only valid inside a :CLASS file", 'content/reference/special-forms/constructor.md'],
+            ['me_outside_class', "'Me' is only valid inside a :CLASS file", 'content/reference/special-forms/me.md'],
+            ['class_instantiation_curly', "Built-in class 'email' must be instantiated with curly braces", 'content/reference/classes/Email.md'],
+            ['named_sql_param_unsupported', "Function 'runsql' does not support ?name? SQL placeholders", 'content/reference/functions/RunSQL.md'],
+            ['named_sql_param_unsupported', "Function 'lsearch' does not support ?name? SQL placeholders", 'content/reference/functions/LSearch.md'],
+            ['named_sql_param_unsupported', "Function 'getssldataset' does not support ?name? SQL placeholders", 'content/reference/functions/GetSSLDataset.md'],
+        ];
+        for (const [slug, message, expectedSuffix] of cases) {
+            const diag = diagnostic(range, message, slug);
+            const actions = provider.provideCodeActions(doc, range, context(diag), {} as vscode.CancellationToken);
+            const fix = actions.find(a => a.title.startsWith('Show docs for '));
+            assert.ok(fix, `expected Show docs for ${slug}`);
+            const target = (fix.command?.arguments?.[0] as vscode.Uri).toString();
+            assert.ok(target.endsWith(expectedSuffix), `${slug}: expected ${expectedSuffix}, got ${target}`);
+        }
     });
 
     it('universal: execfunction_class_target docs action targets the functions category', async function () {
@@ -253,6 +275,30 @@ describe('Code Actions: v1.7.0 additions', () => {
         assert.ok(text.includes('x := b;'));
         assert.ok(text.includes(':ENDIF;'));
         assert.ok(!text.includes('IIF('));
+    });
+
+    it('nested_iif: refuses trailing expressions, malformed trailing comma, and handles bracket strings', async function () {
+        const provider = new SSLCodeActionProvider();
+        for (const line of [
+            '\tsRes := IIF(bA, IIF(bB, 1, 2), 3) + Upper(sX);',
+            '\tsRes := IIF(bA, IIF(bB, 1, 2), 3) + (nOff);',
+            '\tsRes := IIF(bA, 1, 2,);',
+        ]) {
+            const doc = await openDoc(`:PROCEDURE T;\n${line}\n:ENDPROC;\n`);
+            const range = new vscode.Range(1, line.indexOf('IIF('), 1, line.length - 1);
+            const actions = provider.provideCodeActions(doc, range, context(diagnostic(range, 'nested IIF', 'nested_iif')), {} as vscode.CancellationToken);
+            assert.strictEqual(actions.find(a => a.title.includes('IIF')), undefined, `must refuse: ${line}`);
+        }
+
+        const bracketLine = "\tsRes := IIF(bA, [don't], [can't]);";
+        const doc = await openDoc(`:PROCEDURE T;\n${bracketLine}\n:ENDPROC;\n`);
+        const range = new vscode.Range(1, bracketLine.indexOf('IIF('), 1, bracketLine.length - 1);
+        const actions = provider.provideCodeActions(doc, range, context(diagnostic(range, 'nested IIF', 'nested_iif')), {} as vscode.CancellationToken);
+        const fix = actions.find(a => a.title.includes('IIF'));
+        assert.ok(fix, 'should handle bracket strings containing apostrophes');
+        await vscode.workspace.applyEdit(fix.edit!);
+        assert.ok(doc.getText().includes("sRes := [don't];"));
+        assert.ok(doc.getText().includes("sRes := [can't];"));
     });
 });
 
@@ -315,6 +361,21 @@ describe('Code Actions: v1.19.0 additions (LSP v0.18.0 rules)', () => {
         assert.ok(text.includes(':RETURN 1;'), 'return survives');
     });
 
+    it('exitcase_after_return: removes whole-line :EXITCASE on the last line of a file without trailing newline', async function () {
+        const doc = await openDoc(`:BEGINCASE;\n:CASE x = 1;\n\t:RETURN 1;\n\t:EXITCASE;`);
+        const lineText = doc.lineAt(3).text;
+        const start = lineText.indexOf(':EXITCASE');
+        const range = new vscode.Range(3, start, 3, start + ':EXITCASE'.length);
+        const diag = diagnostic(range, 'unreachable exitcase', 'exitcase_after_return');
+
+        const provider = new SSLCodeActionProvider();
+        const actions = provider.provideCodeActions(doc, range, context(diag), {} as vscode.CancellationToken);
+        const fix = actions.find(a => a.title === "Remove unreachable ':EXITCASE'");
+        assert.ok(fix, 'expected exitcase fix on last line');
+        await vscode.workspace.applyEdit(fix.edit!);
+        assert.strictEqual(doc.getText(), `:BEGINCASE;\n:CASE x = 1;\n\t:RETURN 1;`);
+    });
+
     it('invalid_limstypeex_comparison: suggests the nearest valid result string', async function () {
         const doc = await openDoc(`:IF LimsTypeEx(x) == "NUMBER";\n:ENDIF;\n`);
         const lineText = doc.lineAt(0).text;
@@ -345,17 +406,31 @@ describe('Code Actions: v1.19.0 additions (LSP v0.18.0 rules)', () => {
         assert.ok(doc.getText().includes("== 'CODEBLOCK'"), `got: ${doc.getText()}`);
     });
 
-    it('invalid_limstypeex_comparison: no rewrite for a wildly different literal', async function () {
-        const doc = await openDoc(`:IF LimsTypeEx(x) == "WIDGET_HANDLE";\n:ENDIF;\n`);
-        const lineText = doc.lineAt(0).text;
-        const start = lineText.indexOf('"WIDGET_HANDLE"');
-        const range = new vscode.Range(0, start, 0, start + '"WIDGET_HANDLE"'.length);
-        const diag = diagnostic(range, 'LimsTypeEx never returns "WIDGET_HANDLE"', 'invalid_limstypeex_comparison');
-
+    it('invalid_limstypeex_comparison: no rewrite for empty, unrelated, or short ambiguous literals (never maps to NIL)', async function () {
         const provider = new SSLCodeActionProvider();
-        const actions = provider.provideCodeActions(doc, range, context(diag), {} as vscode.CancellationToken);
-        const fix = actions.find(a => a.title.startsWith('Replace with'));
-        assert.ok(!fix, `expected no rewrite; got: ${fix?.title}`);
+        for (const lit of ['"WIDGET_HANDLE"', '""', '"FOO"', '"INT"', '"BOOL"', '"NUM"']) {
+            const doc = await openDoc(`:IF LimsTypeEx(x) == ${lit};\n:ENDIF;\n`);
+            const lineText = doc.lineAt(0).text;
+            const start = lineText.indexOf(lit);
+            const range = new vscode.Range(0, start, 0, start + lit.length);
+            const diag = diagnostic(range, `LimsTypeEx never returns ${lit}`, 'invalid_limstypeex_comparison');
+
+            const actions = provider.provideCodeActions(doc, range, context(diag), {} as vscode.CancellationToken);
+            const fix = actions.find(a => a.title.startsWith('Replace with'));
+            assert.ok(!fix, `expected no rewrite for ${lit}; got: ${fix?.title}`);
+        }
+        // Short prefixes "STR" / "OBJ" must never suggest "NIL"
+        for (const [lit, expected] of [['"STR"', '"STRING"'], ['"OBJ"', '"OBJECT"'], ['"NILL"', '"NIL"']]) {
+            const doc = await openDoc(`:IF LimsTypeEx(x) == ${lit};\n:ENDIF;\n`);
+            const lineText = doc.lineAt(0).text;
+            const start = lineText.indexOf(lit);
+            const range = new vscode.Range(0, start, 0, start + lit.length);
+            const diag = diagnostic(range, `LimsTypeEx never returns ${lit}`, 'invalid_limstypeex_comparison');
+
+            const actions = provider.provideCodeActions(doc, range, context(diag), {} as vscode.CancellationToken);
+            const fix = actions.find(a => a.title.startsWith('Replace with'));
+            assert.strictEqual(fix?.title, `Replace with ${expected}`, `unexpected rewrite for ${lit}`);
+        }
     });
 });
 
@@ -396,6 +471,8 @@ describe('Code Actions: left to the server (LSP v0.35.0, #134)', () => {
         ['equals_vs_strict_equals', 'bSame := sA = sB;\n', '= sB'],
         ['trailing_skip_commas', 'Tally(nA,,);\n', ',,'],
         ['direct_procedure_call', 'Tally(nA);\n', 'Tally'],
+        ['execfunction_missing_quotes', 'RunDS(Orders.GetPending);\n', 'Orders.GetPending'],
+        ['scientific_notation', 'nVal := 7e2;\n', '7e2'],
     ];
     for (const [code, content, target] of serverFixes) {
         it(`${code}: offers only the file suppression`, async function () {
@@ -421,6 +498,111 @@ describe('Code Actions: left to the server (LSP v0.35.0, #134)', () => {
             assert.deepStrictEqual(actions.map(a => a.title), []);
         });
     }
+
+    describe('no duplicate file suppression where starlims-lsp v0.36.0 emits file form', () => {
+        const serverFileSuppressedCases: Array<[string, string, string, string]> = [
+            ['interior line of multi-line double-quoted string',
+                'aRows := SQLExecute("\nSELECT a FROM t\nWHERE b IN (?o:Items?)\n");\n', '?o:Items?', 'udobject_array_in_clause'],
+            ['interior line of multi-line bracket string',
+                'aRows := SQLExecute([\nSELECT a FROM t\nWHERE b IN (?o:Items?)\n]);\n', '?o:Items?', 'udobject_array_in_clause'],
+            ['interior line of multi-line comment',
+                '/* first line\nsecond line;\n', 'second', 'comment_runs_into_code'],
+            ['interior line of multi-line code block',
+                'fn := {|x|\n\t:RETURN x = "a";\n};\n', '= "a"', 'equals_vs_strict_equals'],
+            ['interior line of :REGION body',
+                ':REGION Raw;\nline inside\n:ENDREGION;\n', 'line inside', 'unexpected_token'],
+            ['code on :ENDINLINECODE line',
+                ':BEGININLINECODE Q;\nSELECT \'unclosed\n:ENDINLINECODE; :if .T.;\n', ':if', 'keyword_uppercase'],
+            ['single-line :BEGININLINECODE followed by code',
+                ':BEGININLINECODE Q; body :ENDINLINECODE; :if .T.;\n', ':if', 'keyword_uppercase'],
+            ['quoted :BEGININLINECODE name containing semicolon',
+                ':BEGININLINECODE "a;b";\nbody line\n:ENDINLINECODE; :if .T.;\n', ':if', 'keyword_uppercase'],
+            [':PROCEDURE preceded by inline visibility annotation sharing its line with code',
+                'nA := 1; /*@private;\n:PROCEDURE Demo;\n:ENDPROC;\n', ':PROCEDURE', 'procedure_length_review'],
+        ];
+
+        for (const [what, content, target, code] of serverFileSuppressedCases) {
+            it(`omits file suppression for ${what}`, async function () {
+                const { actions } = await actionsFor(content, target, code);
+                assert.strictEqual(
+                    actions.find(a => a.title.startsWith('Suppress ')),
+                    undefined,
+                    `unexpected suppression action: ${actions.map(a => a.title).join(', ')}`
+                );
+            });
+        }
+
+        it('still offers file suppression on a single-line code block, after :ENDINLINECODE;, and after comment containing /*@private;', async function () {
+            const singleBlock = await actionsFor('fn := {|x| x = "a"};\n', '= "a"', 'equals_vs_strict_equals');
+            assert.ok(singleBlock.actions.some(a => a.title === "Suppress 'equals_vs_strict_equals' for this file"));
+
+            const afterInline = await actionsFor(
+                ":BEGININLINECODE Q;\nSELECT 'unclosed\n:ENDINLINECODE;\n:if .T.;\n:ENDIF;\n",
+                ':if', 'keyword_uppercase'
+            );
+            assert.ok(afterInline.actions.some(a => a.title === "Suppress 'keyword_uppercase' for this file"));
+
+            const standaloneAnnot = await actionsFor(
+                '/*@private;\n:PROCEDURE Demo;\n:ENDPROC;\n',
+                ':PROCEDURE', 'procedure_length_review'
+            );
+            assert.ok(standaloneAnnot.actions.some(a => a.title === "Suppress 'procedure_length_review' for this file"));
+
+            const commentMentioningAnnot = await actionsFor(
+                '/* note /*@private;\n:PROCEDURE Demo;\n:ENDPROC;\n',
+                ':PROCEDURE', 'procedure_length_review'
+            );
+            assert.ok(commentMentioningAnnot.actions.some(a => a.title === "Suppress 'procedure_length_review' for this file"));
+
+            const codeBlockWithArraySubscript = await actionsFor(
+                'b := {|x|\n\ta := {1, 2}["]"];\n\tnBad := 1;\n};\nnAfter := 2;\n',
+                'nAfter', 'undeclared_variable'
+            );
+            assert.ok(codeBlockWithArraySubscript.actions.some(a => a.title === "Suppress 'undeclared_variable' for this file"));
+
+            const newlineCloserInline = await actionsFor(
+                ':BEGININLINECODE Q;\nSELECT 1\n:ENDINLINECODE\n;\nnAfter := 2;\n',
+                'nAfter', 'undeclared_variable'
+            );
+            assert.ok(newlineCloserInline.actions.some(a => a.title === "Suppress 'undeclared_variable' for this file"));
+        });
+    });
+
+    describe('no broken Show docs links for user identifiers or invalid tokens', () => {
+        const noDocsCases: Array<[string, string]> = [
+            ['direct_procedure_call', "Custom procedure 'Tally' must be invoked via DoProc"],
+            ['invalid_sql_param', "SQL parameter 'sFoo' is not declared"],
+            ['duplicate_procedure', "Procedure 'MyProc' is already defined on line 1"],
+            ['unknown_procedure', "Procedure 'AddUpp' is not defined"],
+            ['glued_logical_operator', "SSL reads no '.AND.' here: its dot joins 'nA' before it"],
+            ['procedure_length_review', "Procedure 'LongProc' has 90 code lines"],
+            ['class_name_collision', "Class 'MyClass' collides with another class"],
+            ['one_class_per_file', "Class 'SecondClass' declared in a file that already has a class"],
+            ['unknown_keyword', "Unknown keyword ':BOGUS'"],
+            ['endclass_invalid', "':ENDCLASS' is not a valid SSL keyword"],
+            ['doproc_in_class', "Use Me:Helper() instead of DoProc('Helper') inside a class"],
+        ];
+
+        for (const [code, message] of noDocsCases) {
+            it(`${code}: does not offer Show docs`, async function () {
+                const doc = await vscode.workspace.openTextDocument({
+                    language: 'ssl', content: 'nA := 1;\n', fileName: `/test-${Math.random()}.ssl`
+                } as any);
+                const range = new vscode.Range(0, 0, 0, 2);
+                const diag = diagnostic(range, message, code);
+                const actions = new SSLCodeActionProvider().provideCodeActions(
+                    doc, range,
+                    { diagnostics: [diag], only: undefined, triggerKind: vscode.CodeActionTriggerKind.Invoke },
+                    {} as vscode.CancellationToken
+                );
+                assert.strictEqual(
+                    actions.find(a => a.title.startsWith('Show docs')),
+                    undefined,
+                    `unexpected docs action for ${code}: ${actions.map(a => a.title).join(', ')}`
+                );
+            });
+        }
+    });
 });
 
 describe('Code Actions: quoted :INHERIT and :INCLUDE names (#133)', () => {
@@ -533,8 +715,14 @@ describe('Code Actions: fixes edit whole statements, not lines', () => {
                 ':DECLARE nA;\n:PARAMETERS nA, nB;\n', 'nA, nB', undefined],
             ['leaves a list with comments in it alone',
                 ':PARAMETERS nA;\n:DECLARE nB, /* running total;\n\tnA;\n', 'nA;', undefined],
-            ['leaves an inline-code block alone, which needs its own :DECLARE',
+            ['leaves an inline-code block alone, which is opaque template text (D23)',
                 ':DECLARE nA;\n:BEGININLINECODE Calc;\n:DECLARE nA;\n:ENDINLINECODE;\n', 'nA;', undefined],
+            ['still works below a :BEGININLINECODE body containing an unclosed quote',
+                ":BEGININLINECODE Q;\nSELECT 'unclosed\n:ENDINLINECODE;\n:PROCEDURE Demo;\n:DECLARE nA;\n:DECLARE nA;\n:ENDPROC;\n", 'nA;\n:ENDPROC',
+                ":BEGININLINECODE Q;\nSELECT 'unclosed\n:ENDINLINECODE;\n:PROCEDURE Demo;\n:DECLARE nA;\n:ENDPROC;\n"],
+            ['handles array literal subscripting {1, 2}[1] without entering bracket-string mode',
+                ':PROCEDURE Demo;\n:DECLARE nA;\nnA := {1, 2}[1];\n:DECLARE nA;\n:ENDPROC;\n', 'nA;\n:ENDPROC',
+                ':PROCEDURE Demo;\n:DECLARE nA;\nnA := {1, 2}[1];\n:ENDPROC;\n'],
             ['leaves a statement without its semicolon alone',
                 ':DECLARE nA;\n:DECLARE nA\nnB := 1;\n', 'nA\n', undefined],
         ],
@@ -571,9 +759,12 @@ describe('Code Actions: fixes edit whole statements, not lines', () => {
             ['moves a script-level list to the top, not into a finished procedure',
                 ':PROCEDURE T;\n:RETURN 1;\n:ENDPROC;\nnX := 1;\n:PARAMETERS sA;\n', ':PARAMETERS',
                 ':PARAMETERS sA;\n:PROCEDURE T;\n:RETURN 1;\n:ENDPROC;\nnX := 1;\n'],
-            ['stays inside an inline-code block',
+            ['leaves an inline-code block alone (D23 opaque body)',
                 ':PROCEDURE T;\n:BEGININLINECODE Calc;\nnX := 1;\n:PARAMETERS sA;\n:ENDINLINECODE;\n:ENDPROC;\n', ':PARAMETERS',
-                ':PROCEDURE T;\n:BEGININLINECODE Calc;\n:PARAMETERS sA;\nnX := 1;\n:ENDINLINECODE;\n:ENDPROC;\n'],
+                undefined],
+            ['works below a :BEGININLINECODE body with unmatched quotes',
+                ":BEGININLINECODE Q;\nSELECT 'unclosed\n:ENDINLINECODE;\n:PROCEDURE T;\nnX := 1;\n:PARAMETERS sA;\n:ENDPROC;\n", ':PARAMETERS',
+                ":BEGININLINECODE Q;\nSELECT 'unclosed\n:ENDINLINECODE;\n:PROCEDURE T;\n:PARAMETERS sA;\nnX := 1;\n:ENDPROC;\n"],
             ['ignores a :PROCEDURE in a string or a region',
                 'sX := "\n:PROCEDURE No;\n";\n:REGION Text;\nit\'s\n:PROCEDURE No;\n:ENDREGION;\n:PARAMETERS sA;\n', ':PARAMETERS',
                 ':PARAMETERS sA;\nsX := "\n:PROCEDURE No;\n";\n:REGION Text;\nit\'s\n:PROCEDURE No;\n:ENDREGION;\n'],

@@ -38,22 +38,27 @@ then run **Extensions: Install from VSIX...** from the Command Palette.
 ### From the language server
 
 - **Completion, hover and signature help** for keywords, built-in functions and
-  classes, and your own procedures. Hover renders the SSL reference, including
-  documented exceptions, caveats and do/don't guidance.
-- **Navigation**: Go to Definition (including `DoProc`/`ExecFunction` targets
-  across the workspace), Find All References, Rename, document highlights,
-  document and workspace symbols, and folding.
+  classes, your own procedures, and class members (`Me:`, `Base:`, and
+  variables constructed via `CreateUdObject`). Hover renders the SSL reference,
+  including documented exceptions, caveats and do/don't guidance.
+- **Navigation**: Go to Definition (including `DoProc`, `ExecFunction`,
+  `RunDS`, `CreateUdObject`, `:INHERIT`, and class method/field targets across
+  the workspace, in quoted or bracketed strings), Find All References, Rename,
+  document highlights, document and workspace symbols, and folding.
 - **Expand and Shrink Selection** by SSL structure.
 - **Semantic highlighting** of names, on top of the grammar. See
   [Semantic colors](#semantic-colors).
 - **Inlay hints** with parameter names.
 - **Formatting** of the document or a selection, including SQL embedded in
-  strings. The formatter writes SSL keywords in uppercase.
+  strings passed to SQL functions (or held in a single-use local variable
+  passed only to a SQL function). The formatter writes SSL keywords in
+  uppercase.
 - **Diagnostics**: syntax errors, run-time pitfalls verified on STARLIMS 12, and
   style-guide rules, each with a stable rule slug.
 - **Quick fixes** (`Ctrl+.`) for many of those rules, among them
   `keyword_uppercase`, `not_preferred_operator`, `dot_property_access`,
   `class_instantiation_curly`, `direct_procedure_call`, `doproc_in_class`,
+  `execfunction_missing_quotes`, `scientific_notation`,
   `equals_vs_strict_equals` and `prefer_exitcase`.
 - **Fix All** applies the fixes that keep what the script does. Use
   **Source Action...**, or run it on save:
@@ -94,9 +99,10 @@ then run **Extensions: Install from VSIX...** from the Command Palette.
   `ExecFunction` string targets.
 - **Call Hierarchy** for procedures.
 - **Block closer**: press Enter after `:IF cond;`, `:WHILE`, `:FOR`,
-  `:BEGINCASE`, `:TRY`, `:PROCEDURE` or `:REGION` and the matching `:ENDIF;`,
-  `:ENDWHILE;`, `:NEXT;`, `:ENDCASE;`, `:ENDTRY;`, `:ENDPROC;` or `:ENDREGION;`
-  is inserted below. `:CLASS` gets none: a class runs to the end of its file.
+  `:BEGINCASE`, `:TRY`, `:PROCEDURE`, `:REGION` or `:BEGININLINECODE` and the
+  matching `:ENDIF;`, `:ENDWHILE;`, `:NEXT;`, `:ENDCASE;`, `:ENDTRY;`,
+  `:ENDPROC;`, `:ENDREGION;` or `:ENDINLINECODE;` is inserted below. `:CLASS`
+  gets none: a class runs to the end of its file.
 - **Comment toggling** (`Ctrl+/` / `Cmd+/`) with SSL's `/* ... ;` comments.
 - **Format SQL** commands that reflow a SQL string in a chosen style.
 - **Status bar** item showing `SSL · LSP <version>`, or `SSL · server stopped`
@@ -109,9 +115,11 @@ then run **Extensions: Install from VSIX...** from the Command Palette.
   the slugs from the bundled server.
 - **Suppression comments**: `/* @ssl-disable <rule>;` silences a rule for the
   rest of the file, and `/* @ssl-disable-next-line <rule>;` for the next line
-  only. `/* @ssl-disable *;` silences every rule, and a reason may follow the
-  rule after `--`, `—` or `:`. An SSL comment ends at its first `;`, so there is
-  no closing `*/`: text after the `;` would be code.
+  only (an `@ssl-disable-next-line` placed directly above `/*@private;` or
+  `/*@protected;` also covers the `:PROCEDURE` line below it).
+  `/* @ssl-disable *;` silences every rule, and a reason may follow the rule
+  after `--`, `—` or `:`. An SSL comment ends at its first `;`, so there is no
+  closing `*/`: text after the `;` would be code.
 - **Info tier**: advisory observations (size reviews, idiom notes) are hidden
   unless `ssl.diagnostics.infoDiagnostics` is on or the rule is listed in
   `ssl.diagnostics.rules`.
@@ -161,20 +169,20 @@ Open **Settings → Extensions → SSL**, or edit `settings.json`.
 | --- | --- | --- |
 | `ssl.format.indentStyle` | `tab` | `tab` or `space`. |
 | `ssl.format.indentWidth` | `1` | Spaces per indent level in space mode; tab mode uses `editor.tabSize`. |
-| `ssl.format.wrapLength` | `90` | Line length before wrapping, for SSL and embedded SQL. |
+| `ssl.format.wrapLength` | `90` | Line length before wrapping, for SSL and embedded SQL; `0` disables. |
 | `ssl.format.builtinFunctionCase` | `PascalCase` | `PascalCase` (canonical casing) or `preserve`. |
 | `ssl.format.operatorSpacing` | `true` | Spaces around operators. |
 | `ssl.format.commaSpacing` | `true` | A space after commas. |
 | `ssl.format.semicolonEnforcement` | `true` | End statements with `;`. |
-| `ssl.format.blankLinesBetweenProcs` | `1` | Blank lines between procedures. |
+| `ssl.format.blankLinesBetweenProcs` | `1` | Blank lines between procedures (`0`–`3`). |
 | `ssl.format.maxConsecutiveBlankLines` | `2` | Collapse longer runs of blank lines; `0` disables. |
 | `ssl.format.trimTrailingWhitespace` | `true` | Remove trailing whitespace. |
 | `ssl.format.formatOnSave` | `false` | Format SSL files on save (like `editor.formatOnSave`). |
-| `ssl.format.sql.enabled` | `true` | Format SQL inside strings passed to `SQLExecute`, `RunSQL` and the like. |
+| `ssl.format.sql.enabled` | `true` | Format SQL inside strings passed to SQL functions (`SQLExecute`, `RunSQL`, `LSearch`, `GetSSLDataset`, etc.) and single-use local variables passed only to them. |
 | `ssl.format.sql.style` | `canonicalCompact` | `standard`, `canonicalCompact` (the style guide's) or `expanded`. |
 | `ssl.format.sql.keywordCase` | `upper` | `upper`, `lower` or `preserve`. |
 | `ssl.format.sql.identifierCase` | `preserve` | `preserve`, `lower` or `upper` for table, column and alias names. |
-| `ssl.format.sql.indentSpaces` | `4` | Indent of SQL clauses. |
+| `ssl.format.sql.indentSpaces` | `4` | Indent of SQL clauses (`1`–`8`). |
 
 ### Diagnostics
 

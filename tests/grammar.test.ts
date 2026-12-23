@@ -74,9 +74,11 @@ describe("TextMate grammar", () => {
             expect(scopesOf("x := NIL;", "NIL")).to.include("constant.language.nil.ssl");
         });
 
-        it("highlights numbers, including scientific notation", () => {
+        it("highlights numbers, including scientific notation and leading-dot decimals", () => {
             expect(scopesOf("n := 42;", "42")).to.include("constant.numeric.ssl");
             expect(scopesOf("n := 1.5e3;", "1.5e3")).to.include("constant.numeric.ssl");
+            expect(scopesOf("n := 1.5e+3;", "1.5e+3")).to.include("constant.numeric.ssl");
+            expect(scopesOf("n := .5;", ".5")).to.include("constant.numeric.ssl");
         });
     });
 
@@ -129,6 +131,20 @@ describe("TextMate grammar", () => {
             expect(scopesOf('s := "abc";', '"')).to.include("string.quoted.double.ssl");
             expect(scopesOf("s := 'abc';", "'")).to.include("string.quoted.single.ssl");
             expect(scopesOf("s := [abc];", "[abc]")).to.include("string.quoted.other.bracket.ssl");
+        });
+
+        it("does not highlight bracket indexing on string literals as a bracket string", () => {
+            expect(tokenize('c := "abc"[1];').some(t => t.scopes.includes("string.quoted.other.bracket.ssl"))).to.equal(false);
+            expect(tokenize("c := 'abc'[1];").some(t => t.scopes.includes("string.quoted.other.bracket.ssl"))).to.equal(false);
+        });
+
+        it("highlights double-quoted, single-quoted, and bare :BEGININLINECODE names", () => {
+            expect(scopesOf(':BEGININLINECODE "My Block";\n:ENDINLINECODE;', '"My Block"'))
+                .to.include("string.quoted.double.identifier.ssl");
+            expect(scopesOf(":BEGININLINECODE 'My Block';\n:ENDINLINECODE;", "'My Block'"))
+                .to.include("string.quoted.single.identifier.ssl");
+            expect(scopesOf(':BEGININLINECODE CalcBlock;\n:ENDINLINECODE;', 'CalcBlock'))
+                .to.include("variable.other.ssl");
         });
 
         it("highlights SQL placeholders and ODBC escapes inside strings", () => {

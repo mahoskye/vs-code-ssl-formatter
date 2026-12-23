@@ -25,8 +25,16 @@ const PARAMETERIZED_SQL_FUNCTIONS = [
     "GetDataSetEx"
 ] as const;
 
+/** Other built-ins whose first argument is SQL text (`@name` params or SQL utility). */
+const OTHER_SQL_FUNCTIONS = [
+    "GetSSLDataset",
+    "XmlExportSql",
+    "GetTables"
+] as const;
+
 /** Built-ins whose first argument the Format SQL command treats as SQL. */
 export const SQL_CONTEXT_FUNCTIONS = [
     ...INLINE_SQL_FUNCTIONS,
-    ...PARAMETERIZED_SQL_FUNCTIONS
+    ...PARAMETERIZED_SQL_FUNCTIONS,
+    ...OTHER_SQL_FUNCTIONS
 ] as const;

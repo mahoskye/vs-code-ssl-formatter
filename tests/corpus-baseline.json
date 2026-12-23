@@ -1,11 +1,11 @@
 {
-    "lspVersion": "0.35.0",
+    "lspVersion": "0.36.0",
     "corpus": "starlims-corpus/script-codebase",
     "corpusFiles": 10170,
     "totals": {
-        "warning": 5098,
-        "hint": 1721,
-        "error": 328
+        "warning": 5112,
+        "hint": 1719,
+        "error": 352
     },
     "codes": {
         "arithmetic_type_mismatch": {
@@ -15,13 +15,16 @@
             "warning": 3
         },
         "bare_logical_operator": {
-            "error": 18
+            "error": 39
         },
         "builtin_excess_arguments": {
             "warning": 114
         },
         "class_name_collision": {
             "warning": 1
+        },
+        "comment_runs_into_code": {
+            "warning": 11
         },
         "comment_swallows_code": {
             "warning": 8
@@ -33,7 +36,7 @@
             "error": 2
         },
         "datasource_sql_semicolon": {
-            "error": 20
+            "error": 19
         },
         "datasource_undeclared_placeholder": {
             "warning": 1
@@ -51,7 +54,7 @@
             "warning": 207
         },
         "direct_procedure_call": {
-            "warning": 313,
+            "warning": 316,
             "error": 1
         },
         "dot_property_access": {
@@ -91,6 +94,9 @@
         "missing_otherwise": {
             "hint": 613
         },
+        "missing_semicolon": {
+            "error": 2
+        },
         "mixed_error_handling_families": {
             "warning": 10
         },
@@ -98,7 +104,7 @@
             "warning": 156
         },
         "named_sql_param_unsupported": {
-            "error": 4
+            "error": 3
         },
         "nil_method_call": {
             "warning": 1
@@ -123,7 +129,7 @@
             "warning": 34
         },
         "redeclare_is_noop": {
-            "hint": 902
+            "hint": 900
         },
         "region_end_mismatch": {
             "hint": 17
@@ -141,19 +147,19 @@
             "error": 2
         },
         "unclosed_delimiter": {
-            "error": 7
+            "error": 9
         },
         "unexpected_token": {
             "error": 15
         },
         "unknown_token": {
-            "error": 72
+            "error": 71
         },
         "unmatched_block_end": {
             "error": 2
         },
         "unmatched_delimiter": {
-            "error": 2
+            "error": 4
         },
         "unqualified_field_assignment": {
             "warning": 19

@@ -12,7 +12,7 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -72,6 +72,11 @@ for (const asset of assets) {
 if (failed) {
     console.error("\nChecksum verification FAILED — do not commit these binaries.");
     process.exit(1);
+}
+for (const asset of assets) {
+    if (asset.name.startsWith("starlims-lsp-") && !asset.name.endsWith(".exe")) {
+        chmodSync(join(serverDir, asset.name), 0o755);
+    }
 }
 console.log(`\nAll ${assets.length} assets verified against GitHub release digests.`);
 

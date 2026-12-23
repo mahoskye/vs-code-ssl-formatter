@@ -3,7 +3,7 @@
     "type": "module",
     "displayName": "STARLIMS Scripting Language",
     "description": "Comprehensive language support for STARLIMS SSL: formatting, IntelliSense, diagnostics, and code quality tools",
-    "version": "1.27.1",
+    "version": "1.28.0",
     "engines": {
         "vscode": "^1.105.0"
     },
@@ -90,11 +90,11 @@
                     "description": "Character type for indentation"
                 },
                 "ssl.format.indentWidth": {
-                    "type": "number",
+                    "type": "integer",
                     "default": 1,
                     "minimum": 1,
                     "maximum": 8,
-                    "description": "Number of tabs or spaces per indent level"
+                    "description": "Number of spaces per indent level when ssl.format.indentStyle is 'space' (tab mode uses editor.tabSize)"
                 },
                 "ssl.format.builtinFunctionCase": {
                     "type": "string",
@@ -106,11 +106,11 @@
                     "description": "Casing for built-in function names when formatting. PascalCase normalizes to canonical casing, preserve keeps user's choice."
                 },
                 "ssl.format.wrapLength": {
-                    "type": "number",
+                    "type": "integer",
                     "default": 90,
-                    "minimum": 60,
+                    "minimum": 0,
                     "maximum": 200,
-                    "description": "Maximum line length before wrapping"
+                    "description": "Maximum line length before wrapping (0 disables line wrapping)"
                 },
                 "ssl.format.operatorSpacing": {
                     "type": "boolean",
@@ -128,16 +128,16 @@
                     "description": "Ensure statements end with semicolons when formatting"
                 },
                 "ssl.format.blankLinesBetweenProcs": {
-                    "type": "number",
+                    "type": "integer",
                     "default": 1,
                     "minimum": 0,
-                    "maximum": 5,
+                    "maximum": 3,
                     "description": "Number of blank lines to insert between procedures"
                 },
                 "ssl.editor.autoInsertBlockClosers": {
                     "type": "boolean",
                     "default": true,
-                    "description": "Automatically insert the matching :END... keyword (e.g. :ENDIF, :ENDCASE) when pressing Enter on a block-opening line such as :IF, :WHILE, :FOR, :BEGINCASE, :TRY, :PROCEDURE, :CLASS, :REGION."
+                    "description": "Automatically insert the matching :END... keyword (e.g. :ENDIF, :ENDCASE, :ENDINLINECODE) when pressing Enter on a block-opening line such as :IF, :WHILE, :FOR, :BEGINCASE, :TRY, :PROCEDURE, :REGION, :BEGININLINECODE."
                 },
                 "ssl.format.formatOnSave": {
                     "type": "boolean",
@@ -150,7 +150,7 @@
                     "description": "Remove trailing whitespace from all lines when formatting"
                 },
                 "ssl.format.maxConsecutiveBlankLines": {
-                    "type": "number",
+                    "type": "integer",
                     "default": 2,
                     "minimum": 0,
                     "maximum": 5,
@@ -159,7 +159,7 @@
                 "ssl.format.sql.enabled": {
                     "type": "boolean",
                     "default": true,
-                    "description": "Format inline SQL string literals passed to SQLExecute/RunSQL/LSearch when true"
+                    "description": "Format inline SQL string literals passed to SQL functions (such as SQLExecute, RunSQL, LSearch, GetSSLDataset) and single-use local variables passed only to them when true"
                 },
                 "ssl.format.sql.keywordCase": {
                     "type": "string",
@@ -187,10 +187,10 @@
                     "markdownDescription": "Casing applied to table/column/alias identifiers in reflowed SQL (LSP formatter). Force-folding can break queries on SQL Server case-sensitive collations, so `preserve` is the default. Double-quoted identifiers and ODBC `{…}` escape interiors are always preserved."
                 },
                 "ssl.format.sql.indentSpaces": {
-                    "type": "number",
+                    "type": "integer",
                     "default": 4,
-                    "minimum": 0,
-                    "maximum": 12,
+                    "minimum": 1,
+                    "maximum": 8,
                     "description": "Number of spaces to indent formatted SQL clauses (ignored when SQL formatting disabled)"
                 },
                 "ssl.format.sql.style": {
@@ -262,6 +262,7 @@
                             "branch_literal_target",
                             "branch_target_label",
                             "builder_directive_case",
+                            "builder_directive_left_in_sql",
                             "builder_directive_outside_datasource",
                             "builtin_excess_arguments",
                             "c_style_comment_closer",
@@ -273,6 +274,7 @@
                             "class_or_script",
                             "code_block_comparison",
                             "code_block_structure",
+                            "comment_runs_into_code",
                             "comment_swallows_code",
                             "comment_termination",
                             "comment_text_after_terminator",
@@ -281,6 +283,7 @@
                             "constructor_return_value",
                             "createudobject_builtin_misuse",
                             "datasource_default_required",
+                            "datasource_repeated_parameters",
                             "datasource_sql_question_placeholder",
                             "datasource_sql_semicolon",
                             "datasource_undeclared_placeholder",
@@ -293,6 +296,7 @@
                             "doproc_args_not_array_literal",
                             "doproc_in_class",
                             "dot_property_access",
+                            "duplicate_procedure",
                             "empty_optional_param_array",
                             "empty_parameters",
                             "endclass_invalid",
@@ -312,6 +316,7 @@
                             "for_numeric_values",
                             "format_arg_not_array",
                             "global_assignment",
+                            "glued_logical_operator",
                             "hungarian_notation",
                             "hungarian_type_mismatch",
                             "identifier_too_long",
@@ -341,6 +346,7 @@
                             "mismatched_block_end",
                             "mismatched_delimiter",
                             "missing_otherwise",
+                            "missing_semicolon",
                             "mixed_error_handling_families",
                             "mixed_type_operator",
                             "named_sql_param_unsupported",
@@ -395,6 +401,8 @@
                             "unicode_literal_prefix",
                             "unjustified_collate",
                             "unknown_keyword",
+                            "unknown_method",
+                            "unknown_procedure",
                             "unknown_token",
                             "unmatched_block_end",
                             "unmatched_delimiter",
@@ -428,31 +436,31 @@
                     "markdownDescription": "Enable the info severity tier: advisory style observations and idiom notes (e.g. `sql_comma_join`, `c_style_comment_closer`, `negative_logic`) aimed at assistant/LLM consumers and teams that want the full picture. Off by default so the everyday surface stays errors/warnings/hints. A rule listed explicitly in `ssl.diagnostics.rules` always shows regardless of this gate."
                 },
                 "ssl.diagnostics.maxProcedureCodeLines": {
-                    "type": "number",
+                    "type": "integer",
                     "default": 80,
                     "minimum": 0,
                     "markdownDescription": "Flag a procedure or class method with more than this many code lines as a prompt to review its length (`procedure_length_review`, info tier). Blank and comment-only lines do not count. `0` disables. Shown only with `#ssl.diagnostics.infoDiagnostics#` on or an explicit `#ssl.diagnostics.rules#` entry."
                 },
                 "ssl.diagnostics.maxScriptCodeLines": {
-                    "type": "number",
+                    "type": "integer",
                     "default": 400,
                     "minimum": 0,
                     "markdownDescription": "Flag a server script with more than this many code lines as a prompt to review its size (`script_size_review`, info tier). Blank and comment-only lines do not count. `0` disables. Shown only with `#ssl.diagnostics.infoDiagnostics#` on or an explicit `#ssl.diagnostics.rules#` entry."
                 },
                 "ssl.diagnostics.maxScriptProcedures": {
-                    "type": "number",
+                    "type": "integer",
                     "default": 12,
                     "minimum": 0,
                     "markdownDescription": "Flag a server script with more than this many local procedures as a prompt to review its size (`script_size_review`, info tier). `0` disables. Shown only with `#ssl.diagnostics.infoDiagnostics#` on or an explicit `#ssl.diagnostics.rules#` entry."
                 },
                 "ssl.diagnostics.maxScriptBytes": {
-                    "type": "number",
+                    "type": "integer",
                     "default": 51200,
                     "minimum": 0,
                     "markdownDescription": "Flag a file over this many bytes as past the size limit (`script_size_ceiling`, warning). Every server script, class and data source (SSL or SQL) is measured, line endings included, so a CRLF file counts one byte more per line than the same file with LF. `0` disables."
                 },
                 "ssl.styleGuide.limitBlockDepth": {
-                    "type": "number",
+                    "type": "integer",
                     "default": 4,
                     "minimum": 0,
                     "maximum": 10,
@@ -474,7 +482,7 @@
                     "description": "Enable inlay hints for parameter names"
                 },
                 "ssl.intellisense.inlayHints.minParameterCount": {
-                    "type": "number",
+                    "type": "integer",
                     "default": 2,
                     "minimum": 1,
                     "maximum": 10,

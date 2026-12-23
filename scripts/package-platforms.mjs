@@ -7,7 +7,7 @@
 // Usage: node scripts/package-platforms.mjs [outDir]   (default: dist-vsix/)
 
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, renameSync, rmSync, readdirSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, readdirSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -42,13 +42,30 @@ mkdirSync(outDir, { recursive: true });
 console.log("\n=== packaging universal ===");
 vsce(["package", "-o", join(outDir, `${pkg.name}-${pkg.version}.vsix`)]);
 
+function moveFile(src, dest) {
+    try {
+        renameSync(src, dest);
+    } catch (err) {
+        if (err && err.code === "EXDEV") {
+            copyFileSync(src, dest);
+            unlinkSync(src);
+            return;
+        }
+        throw err;
+    }
+}
+
 // Platform packages: stash every binary the target doesn't need, package,
 // restore. The stash lives outside server/ so vsce never sees it.
 for (const [target, binary] of Object.entries(TARGETS)) {
     const stash = mkdtempSync(join(tmpdir(), "ssl-pkg-"));
     const stashed = allBinaries.filter((n) => n !== binary);
+    const moved = [];
     try {
-        for (const name of stashed) renameSync(join(serverDir, name), join(stash, name));
+        for (const name of stashed) {
+            moveFile(join(serverDir, name), join(stash, name));
+            moved.push(name);
+        }
         console.log(`\n=== packaging ${target} (${binary}) ===`);
         vsce([
             "package",
@@ -56,7 +73,9 @@ for (const [target, binary] of Object.entries(TARGETS)) {
             "-o", join(outDir, `${pkg.name}-${pkg.version}-${target}.vsix`),
         ]);
     } finally {
-        for (const name of stashed) renameSync(join(stash, name), join(serverDir, name));
+        for (const name of moved) {
+            moveFile(join(stash, name), join(serverDir, name));
+        }
         rmSync(stash, { recursive: true, force: true });
     }
 }

@@ -54,7 +54,7 @@ export class MockRange {
 		return new MockRange(start, end);
 	}
 
-	isEmpty(): boolean {
+	get isEmpty(): boolean {
 		return this.start.isEqual(this.end);
 	}
 }
@@ -352,33 +352,39 @@ export const MockInlayHintKind = {
 } as const;
 
 export class MockWorkspaceConfiguration {
-	private values: Map<string, any> = new Map();
+	private values: Map<string, any>;
 	private section: string;
 
-	constructor(defaults?: Record<string, any>, section: string = 'ssl') {
+	constructor(defaults?: Record<string, any> | Map<string, any>, section: string = '') {
 		this.section = section;
-		if (defaults) {
-			Object.entries(defaults).forEach(([key, value]) => {
-				this.values.set(key, value);
-			});
+		if (defaults instanceof Map) {
+			this.values = defaults;
+		} else {
+			this.values = new Map();
+			if (defaults) {
+				Object.entries(defaults).forEach(([key, value]) => {
+					this.values.set(key, value);
+				});
+			}
 		}
 	}
 
-	inspect<T>(key: string): { key: string; defaultValue?: T; globalValue?: T; workspaceValue?: T; workspaceFolderValue?: T; defaultLanguageValue?: T; globalLanguageValue?: T; workspaceLanguageValue?: T; workspaceFolderLanguageValue?: T; languageIds?: string[]; } | undefined {
-		// Mock implementation: treat current values as workspace values
-		// We need to resolve the full key similarly to get()
-		const fullKey = `${this.section}.${key}`;
-		let val = this.values.get(fullKey);
-		if (val === undefined && this.values.has(key)) {
-			val = this.values.get(key);
-		}
+	public scoped(section?: string): MockWorkspaceConfiguration {
+		return new MockWorkspaceConfiguration(this.values, section ?? '');
+	}
 
-		if (val === undefined) {
+	private resolveKey(key: string): string {
+		return this.section ? `${this.section}.${key}` : key;
+	}
+
+	inspect<T>(key: string): { key: string; defaultValue?: T; globalValue?: T; workspaceValue?: T; workspaceFolderValue?: T; defaultLanguageValue?: T; globalLanguageValue?: T; workspaceLanguageValue?: T; workspaceFolderLanguageValue?: T; languageIds?: string[]; } | undefined {
+		const fullKey = this.resolveKey(key);
+		if (!this.values.has(fullKey)) {
 			return undefined;
 		}
-
+		const val = this.values.get(fullKey);
 		return {
-			key,
+			key: fullKey,
 			defaultValue: undefined,
 			globalValue: undefined,
 			workspaceValue: val as T,
@@ -387,25 +393,24 @@ export class MockWorkspaceConfiguration {
 	}
 
 	get<T>(key: string, defaultValue?: T): T {
-		// Try with section prefix first (e.g., "ssl.format.indentStyle")
-		const fullKey = `${this.section}.${key}`;
+		const fullKey = this.resolveKey(key);
 		if (this.values.has(fullKey)) {
 			return this.values.get(fullKey) as T;
-		}
-		// Fall back to direct key lookup
-		if (this.values.has(key)) {
-			return this.values.get(key) as T;
 		}
 		return defaultValue as T;
 	}
 
 	update(key: string, value: any): void {
-		this.values.set(key, value);
+		const fullKey = this.resolveKey(key);
+		if (value === undefined) {
+			this.values.delete(fullKey);
+		} else {
+			this.values.set(fullKey, value);
+		}
 	}
 
 	has(key: string): boolean {
-		const fullKey = `${this.section}.${key}`;
-		return this.values.has(fullKey) || this.values.has(key);
+		return this.values.has(this.resolveKey(key));
 	}
 }
 
@@ -612,6 +617,60 @@ export class MockCodeLens {
 export class MockCancellationToken {
 	isCancellationRequested: boolean = false;
 	onCancellationRequested: any;
+}
+
+export class MockSelection extends MockRange {
+	public anchor: MockPosition;
+	public active: MockPosition;
+
+	constructor(anchorLine: number | MockPosition, anchorChar: number | MockPosition, activeLine?: number, activeChar?: number) {
+		if (typeof anchorLine === 'number' && typeof anchorChar === 'number' && typeof activeLine === 'number' && typeof activeChar === 'number') {
+			const anchor = new MockPosition(anchorLine, anchorChar);
+			const active = new MockPosition(activeLine, activeChar);
+			const start = anchor.isBefore(active) ? anchor : active;
+			const end = anchor.isBefore(active) ? active : anchor;
+			super(start, end);
+			this.anchor = anchor;
+			this.active = active;
+		} else {
+			const anchor = anchorLine as MockPosition;
+			const active = anchorChar as MockPosition;
+			const start = anchor.isBefore(active) ? anchor : active;
+			const end = anchor.isBefore(active) ? active : anchor;
+			super(start, end);
+			this.anchor = anchor;
+			this.active = active;
+		}
+	}
+
+	get isEmpty(): boolean {
+		return this.anchor.isEqual(this.active);
+	}
+}
+
+export class MockCallHierarchyItem {
+	constructor(
+		public kind: MockSymbolKind,
+		public name: string,
+		public detail: string,
+		public uri: MockUri,
+		public range: MockRange,
+		public selectionRange: MockRange
+	) { }
+}
+
+export class MockCallHierarchyIncomingCall {
+	constructor(
+		public from: MockCallHierarchyItem,
+		public fromRanges: MockRange[]
+	) { }
+}
+
+export class MockCallHierarchyOutgoingCall {
+	constructor(
+		public to: MockCallHierarchyItem,
+		public fromRanges: MockRange[]
+	) { }
 }
 
 export class MockCancellationTokenSource {

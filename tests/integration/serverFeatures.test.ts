@@ -88,6 +88,8 @@ suite('Server-provided editor features', () => {
         ['dot_property_access', ':PROCEDURE Demo;\n:PARAMETERS oRow;\n:RETURN oRow.Total;\n:ENDPROC;\n'],
         ['equals_vs_strict_equals', ':PROCEDURE Demo;\n:PARAMETERS sA;\n:RETURN sA = "x";\n:ENDPROC;\n'],
         ['direct_procedure_call', ':PROCEDURE Tally;\n:RETURN 1;\n:ENDPROC;\n\n:PROCEDURE Demo;\n:RETURN Tally();\n:ENDPROC;\n'],
+        ['execfunction_missing_quotes', ':PROCEDURE Demo;\n:RETURN RunDS(Orders.GetPending);\n:ENDPROC;\n'],
+        ['scientific_notation', ':PROCEDURE Demo;\n:DECLARE nVal;\nnVal := 7e2;\n:RETURN nVal;\n:ENDPROC;\n'],
         ['redeclare_is_noop', ':PROCEDURE Demo;\n:DECLARE nA;\n:DECLARE nA;\nnA := 1;\n:RETURN nA;\n:ENDPROC;\n'],
     ];
     for (const [code, content] of samples) {
@@ -251,5 +253,114 @@ suite('Server-provided editor features', () => {
             await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
             await removeTempFolder(folder);
         }
+    });
+
+    test('multi-line SQL string and code block get one file suppression, not two', async () => {
+        const sqlDoc = await open(
+            ':PROCEDURE Demo;\n:PARAMETERS oRow;\n:DECLARE aRows;\naRows := SQLExecute("\nSELECT a FROM t\nWHERE b IN (?oRow:Items?)\n");\n:RETURN aRows;\n:ENDPROC;\n'
+        );
+        const sqlDiag = await waitForDiagnostic(sqlDoc, 'udobject_array_in_clause');
+        const sqlSuppress = (await codeActions(sqlDoc, sqlDiag.range, vscode.CodeActionKind.QuickFix.value))
+            .filter(a => a.title.startsWith('Suppress '));
+        assert.strictEqual(sqlSuppress.length, 1, `expected 1 suppression, got: ${sqlSuppress.map(a => a.title).join(' | ')}`);
+
+        const blockDoc = await open(
+            ':PROCEDURE Demo;\n:DECLARE fn;\nfn := {|sX|\n\tsX = "a"\n};\n:RETURN fn;\n:ENDPROC;\n'
+        );
+        const blockDiag = await waitForDiagnostic(blockDoc, 'equals_vs_strict_equals');
+        const blockSuppress = (await codeActions(blockDoc, blockDiag.range, vscode.CodeActionKind.QuickFix.value))
+            .filter(a => a.title.startsWith('Suppress '));
+        assert.strictEqual(blockSuppress.length, 1, `expected 1 suppression, got: ${blockSuppress.map(a => a.title).join(' | ')}`);
+
+        const inlineDoc = await open(':BEGININLINECODE Q; body :ENDINLINECODE; :if .T.;\n:ENDIF;\n');
+        const inlineDiag = await waitForDiagnostic(inlineDoc, 'keyword_uppercase');
+        const inlineSuppress = (await codeActions(inlineDoc, inlineDiag.range, vscode.CodeActionKind.QuickFix.value))
+            .filter(a => a.title.startsWith('Suppress '));
+        assert.strictEqual(inlineSuppress.length, 1, `expected 1 suppression on single-line :BEGININLINECODE, got: ${inlineSuppress.map(a => a.title).join(' | ')}`);
+    });
+
+    test('ssl.format.formatOnSave formats background SSL files during Save All', async () => {
+        const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'ssl-saveall-'));
+        const config = vscode.workspace.getConfiguration('ssl');
+        try {
+            const sslFile = path.join(folder, 'bg.ssl');
+            const txtFile = path.join(folder, 'other.txt');
+            fs.writeFileSync(sslFile, ':PROCEDURE Bg;\n:if .T.;\n:DECLARE nA;\nnA:=1;\n:ENDIF;\n:ENDPROC;\n');
+            fs.writeFileSync(txtFile, 'plain text\n');
+
+            await config.update('format.formatOnSave', true, vscode.ConfigurationTarget.Global);
+
+            const sslDoc = await vscode.workspace.openTextDocument(sslFile);
+            const sslEditor = await vscode.window.showTextDocument(sslDoc);
+            await sslEditor.edit(e => e.insert(new vscode.Position(3, 0), ''));
+            // Make dirty with unformatted statement
+            await sslEditor.edit(e => e.replace(new vscode.Range(3, 0, 3, 6), 'nA:=2;'));
+
+            // Switch active editor away to a non-SSL file before Save All (includeUntitled=false)
+            const txtDoc = await vscode.workspace.openTextDocument(txtFile);
+            await vscode.window.showTextDocument(txtDoc);
+
+            await vscode.workspace.saveAll(false);
+            await waitFor('background SSL document to format and save', () =>
+                !sslDoc.isDirty && sslDoc.getText().includes('\t\tnA := 2;') && sslDoc.getText().includes('\t:IF .T.;')
+            );
+        } finally {
+            await config.update('format.formatOnSave', undefined, vscode.ConfigurationTarget.Global);
+            await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+            await removeTempFolder(folder);
+        }
+    });
+
+    test('v0.36.0 diagnostics fire: missing_semicolon, glued_logical_operator, duplicate_procedure, unknown_method', async () => {
+        const missingSemiDoc = await open(':PROCEDURE Demo;\n:RETURN 1\n');
+        await waitForDiagnostic(missingSemiDoc, 'missing_semicolon');
+
+        const gluedDoc = await open(':PROCEDURE Demo;\n:PARAMETERS bA, bB;\n:RETURN bA.AND.bB;\n:ENDPROC;\n');
+        await waitForDiagnostic(gluedDoc, 'glued_logical_operator');
+
+        const dupDoc = await open(':PROCEDURE Same;\n:RETURN 1;\n:ENDPROC;\n\n:PROCEDURE same;\n:RETURN 2;\n:ENDPROC;\n');
+        await waitForDiagnostic(dupDoc, 'duplicate_procedure');
+
+        const methodDoc = await open(':CLASS SampleRule;\n:PROCEDURE Run;\n:RETURN Me:MissingHelper();\n:ENDPROC;\n');
+        await waitForDiagnostic(methodDoc, 'unknown_method');
+    });
+
+    test('v0.36.0 class navigation: Me:Method() goes to definition and hovers', async () => {
+        const doc = await open(
+            ':CLASS CalcRule;\n:DECLARE nFactor;\n\n:PROCEDURE Compute;\n:PARAMETERS nVal;\n:RETURN nVal * Me:nFactor;\n:ENDPROC;\n\n:PROCEDURE Run;\n:RETURN Me:Compute(4);\n:ENDPROC;\n'
+        );
+        const callPos = rangeOf(doc, 'Compute(4)').start;
+        const defs = await vscode.commands.executeCommand<vscode.Location[]>(
+            'vscode.executeDefinitionProvider', doc.uri, callPos);
+        assert.ok(defs && defs.length > 0, 'Me:Compute should resolve to definition');
+        assert.strictEqual(defs[0].range.start.line, 3, 'definition should land on :PROCEDURE Compute');
+
+        const hovers = await vscode.commands.executeCommand<vscode.Hover[]>(
+            'vscode.executeHoverProvider', doc.uri, callPos);
+        assert.ok(hovers && hovers.length > 0, 'Me:Compute should provide hover');
+    });
+
+    test('v0.36.0 formatting leaves prose untouched while formatting single-use SQL variable', async () => {
+        const content = [
+            ':PROCEDURE Demo;',
+            ':DECLARE sMsg, sSql;',
+            'sMsg := "Select Sample, Test, Result from the grid and click Export to send them to the customer today";',
+            'sSql := "select column_one, column_two, column_three, column_four from sample_items where id = 1 and status = \'OPEN\'";',
+            'SQLExecute(sSql);',
+            ':RETURN sMsg;',
+            ':ENDPROC;',
+            '',
+        ].join('\n');
+        const doc = await open(content);
+        await vscode.commands.executeCommand('editor.action.formatDocument');
+        const formatted = doc.getText();
+        assert.ok(
+            formatted.includes('"Select Sample, Test, Result from the grid and click Export to send them to the customer today"'),
+            `prose string should remain untouched, got:\n${formatted}`
+        );
+        assert.ok(
+            formatted.includes('SELECT') && formatted.includes('FROM'),
+            `single-use SQL variable passed to SQLExecute should be formatted, got:\n${formatted}`
+        );
     });
 });

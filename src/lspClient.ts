@@ -12,8 +12,20 @@ import {
 import { replaceRetiredValue } from './utils/settingsMigration';
 
 let client: LanguageClient | undefined;
+let clientStateListener: vscode.Disposable | undefined;
 let configListener: vscode.Disposable | undefined;
 let serverOutputChannel: vscode.LogOutputChannel | undefined;
+let startInFlight: Promise<LanguageClient> | undefined;
+let restartInFlight: Promise<void> | undefined;
+let onStateChangeCallback: (() => void) | undefined;
+
+/**
+ * Registers a callback invoked whenever the language client changes state
+ * (e.g. unexpected crash or restart) so UI surfaces like the status bar stay current.
+ */
+export function setClientStateChangeHandler(handler: (() => void) | undefined): void {
+    onStateChangeCallback = handler;
+}
 
 /**
  * Gets the platform-specific binary name for the starlims-lsp server.
@@ -90,7 +102,7 @@ function createServerOptions(serverPath: string): ServerOptions {
  */
 function getSSLConfiguration(): object {
     const config = vscode.workspace.getConfiguration('ssl');
-    const editorConfig = vscode.workspace.getConfiguration('editor');
+    const editorConfig = vscode.workspace.getConfiguration('editor', { languageId: 'ssl' });
     const indentStyle = config.get<string>('format.indentStyle', 'tab');
     const tabSizeValue = editorConfig.get<number | string>('tabSize', 4);
     const tabSize = typeof tabSizeValue === 'number' ? tabSizeValue : 4;
@@ -179,9 +191,10 @@ function createClientOptions(context: vscode.ExtensionContext): LanguageClientOp
         // notifications sent by the listener in startClient. The raw `ssl`
         // section is not synchronized, because its key names are the
         // extension's, not the server's.
-        synchronize: {
-            fileEvents: vscode.workspace.createFileSystemWatcher('**/*.{ssl,srvscr,ds}')
-        },
+        //
+        // File watchers are not statically registered here: starlims-lsp
+        // dynamically registers workspace/didChangeWatchedFiles for all five
+        // SSL extensions (*.srvscr, *.ssl, *.ssl.txt, *.ds, *.ds.txt).
         initializationOptions: getSSLConfiguration()
     };
 }
@@ -192,10 +205,22 @@ function createClientOptions(context: vscode.ExtensionContext): LanguageClientOp
  * @returns The started language client.
  */
 export async function startClient(context: vscode.ExtensionContext): Promise<LanguageClient> {
+    if (startInFlight) {
+        return startInFlight;
+    }
     if (client) {
         return client;
     }
 
+    startInFlight = startClientInternal(context);
+    try {
+        return await startInFlight;
+    } finally {
+        startInFlight = undefined;
+    }
+}
+
+async function startClientInternal(context: vscode.ExtensionContext): Promise<LanguageClient> {
     const serverPath = getServerPath(context);
 
     // Check if server binary exists
@@ -222,12 +247,18 @@ export async function startClient(context: vscode.ExtensionContext): Promise<Lan
     const serverOptions = createServerOptions(serverPath);
     const clientOptions = createClientOptions(context);
 
-    client = new LanguageClient(
+    const nextClient = new LanguageClient(
         'sslLanguageServer',
         'SSL Language Server',
         serverOptions,
         clientOptions
     );
+    client = nextClient;
+
+    clientStateListener?.dispose();
+    clientStateListener = nextClient.onDidChangeState(() => {
+        onStateChangeCallback?.();
+    });
 
     // One listener for the session, however often the client restarts.
     // Any `ssl` change, or a tab-size change (it sets the server's indent size
@@ -238,7 +269,11 @@ export async function startClient(context: vscode.ExtensionContext): Promise<Lan
             if (e.affectsConfiguration('ssl.trace.server')) {
                 applyTrace();
             }
-            if (e.affectsConfiguration('ssl') || e.affectsConfiguration('editor.tabSize')) {
+            if (
+                e.affectsConfiguration('ssl') ||
+                e.affectsConfiguration('editor.tabSize') ||
+                e.affectsConfiguration('editor.tabSize', { languageId: 'ssl' })
+            ) {
                 sendConfigurationUpdate();
             }
         });
@@ -248,20 +283,25 @@ export async function startClient(context: vscode.ExtensionContext): Promise<Lan
     // Start the client. A client that failed to start is dropped, so a later
     // start (the Retry action or the restart command) creates a fresh one.
     try {
-        await client.start();
+        await nextClient.start();
     } catch (error) {
-        const failed = client;
-        client = undefined;
+        if (client === nextClient) {
+            client = undefined;
+            clientStateListener?.dispose();
+            clientStateListener = undefined;
+        }
         try {
-            await failed.dispose();
+            await nextClient.dispose();
         } catch {
             // Already stopped; nothing to clean up.
         }
+        onStateChangeCallback?.();
         throw error;
     }
     applyTrace();
+    onStateChangeCallback?.();
 
-    return client;
+    return nextClient;
 }
 
 /**
@@ -290,6 +330,11 @@ function sendConfigurationUpdate(): void {
  * Stops the SSL Language Server client.
  */
 export async function stopClient(): Promise<void> {
+    if (startInFlight) {
+        await startInFlight.catch(() => undefined);
+    }
+    clientStateListener?.dispose();
+    clientStateListener = undefined;
     if (client) {
         const stopping = client;
         client = undefined;
@@ -298,16 +343,28 @@ export async function stopClient(): Promise<void> {
         } else {
             await stopping.dispose().catch(() => undefined);
         }
+        onStateChangeCallback?.();
     }
 }
 
 /**
- * Restarts the SSL Language Server client.
+ * Restarts the SSL Language Server client. Concurrent restarts coalesce onto
+ * the in-flight promise so duplicate server processes are never spawned.
  * @param context The extension context.
  */
 export async function restartClient(context: vscode.ExtensionContext): Promise<void> {
-    await stopClient();
-    await startClient(context);
+    if (restartInFlight) {
+        return restartInFlight;
+    }
+    restartInFlight = (async () => {
+        await stopClient();
+        await startClient(context);
+    })();
+    try {
+        await restartInFlight;
+    } finally {
+        restartInFlight = undefined;
+    }
 }
 
 /**

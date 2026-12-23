@@ -1,23 +1,47 @@
 import { SQL } from "../constants/sql";
 import { type SqlToken, SqlTokenType } from '../parsing/sqlLexer';
 
+export type SqlFormattingStyle = 'standard' | 'canonicalCompact' | 'expanded';
+
+export function normalizeSqlStyle(raw: string | undefined): SqlFormattingStyle {
+    if (raw === 'standard' || raw === 'canonicalCompact' || raw === 'expanded') {
+        return raw;
+    }
+    return 'canonicalCompact';
+}
+
+function clampPositiveInt(value: number | undefined, fallback: number): number {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 1) {
+        return fallback;
+    }
+    return Math.floor(value);
+}
+
 export interface SqlFormattingOptions {
     wrapLength: number;
     insertSpaces: boolean;
     tabSize: number;
     keywordCase?: 'upper' | 'lower' | 'title' | 'preserve';
+    identifierCase?: 'preserve' | 'lower' | 'upper';
     indentSpaces?: number;
-    style?: string;
+    style?: SqlFormattingStyle;
 }
 
 export class SqlFormatter {
     private options: SqlFormattingOptions;
     private indentString: string;
+    private tabWidth: number;
 
     constructor(options: SqlFormattingOptions) {
         this.options = options;
-        const indentSize = options.indentSpaces ?? 4;
-        this.indentString = ' '.repeat(indentSize);
+        this.tabWidth = clampPositiveInt(options.tabSize, 4);
+        if (options.indentSpaces !== undefined) {
+            this.indentString = ' '.repeat(clampPositiveInt(options.indentSpaces, 4));
+        } else if (options.insertSpaces) {
+            this.indentString = ' '.repeat(this.tabWidth);
+        } else {
+            this.indentString = '\t';
+        }
     }
 
     // --- Casing Helpers ---
@@ -33,12 +57,27 @@ export class SqlFormatter {
         return text.toUpperCase();
     }
 
-    private applyTokenCasing(token: SqlToken): string {
+    private applyIdentifierCasing(text: string): string {
+        const mode = this.options.identifierCase ?? 'preserve';
+        if (mode === 'lower') {
+            return text.toLowerCase();
+        }
+        if (mode === 'upper') {
+            return text.toUpperCase();
+        }
+        return text;
+    }
+
+    private applyTokenCasing(token: SqlToken, prev: SqlToken | null): string {
         if (token.type === SqlTokenType.Keyword) {
             return this.applyKeywordCasing(token.text);
         }
         if (token.type === SqlTokenType.Identifier) {
-            return token.text.toLowerCase();
+            // Preserve `@Param` names intact (never fold parameter names).
+            if (prev && prev.text === '@') {
+                return token.text;
+            }
+            return this.applyIdentifierCasing(token.text);
         }
         return token.text;
     }
@@ -69,10 +108,22 @@ export class SqlFormatter {
         return `${startChar}${formatted}${closeQuote}`;
     }
 
+    private visualWidth(text: string): number {
+        let width = 0;
+        for (let i = 0; i < text.length; i++) {
+            width += text[i] === '\t' ? this.tabWidth : 1;
+        }
+        return width;
+    }
+
     private formatSqlContent(tokens: SqlToken[], baseIndent: string): string {
-        const maxLineLength = this.options.wrapLength || 90;
-        const style = this.options.style || 'standard';
+        const maxLineLength = this.options.wrapLength ?? 90;
+        const style: SqlFormattingStyle =
+            this.options.style === undefined ? 'standard' : normalizeSqlStyle(this.options.style);
         const isComplex = tokens.some(t => {
+            if (t.type !== SqlTokenType.Keyword) {
+                return false;
+            }
             const upper = t.text.toUpperCase();
             return upper === SQL.KEYWORDS.FROM || upper === SQL.KEYWORDS.WHERE || upper === SQL.KEYWORDS.JOIN ||
                 upper === SQL.KEYWORDS.GROUP || upper === SQL.KEYWORDS.ORDER || upper === SQL.KEYWORDS.UNION ||
@@ -81,7 +132,7 @@ export class SqlFormatter {
         });
 
         let result = '';
-        let currentLineLen = baseIndent.length;
+        let currentLineLen = this.visualWidth(baseIndent);
         let isFirstToken = true;
         let currentClause = '';
         let parenDepth = 0;
@@ -91,6 +142,8 @@ export class SqlFormatter {
             const token = tokens[i];
             const upperText = token.text.toUpperCase();
             const prev = i > 0 ? tokens[i - 1] : null;
+            const prevPrev = i > 1 ? tokens[i - 2] : null;
+            const next = i + 1 < tokens.length ? tokens[i + 1] : null;
 
             if (token.type === SqlTokenType.Keyword) {
                 switch (upperText) {
@@ -133,14 +186,23 @@ export class SqlFormatter {
                 }
             }
 
-            const tokenText = this.applyTokenCasing(token);
+            const tokenText = this.applyTokenCasing(token, prev);
             let needsBreak = false;
             let extraIndent = '';
 
+            // Anything following a `-- ...` line comment MUST start on a new line,
+            // otherwise the rest of the query would become commented out.
+            if (prev && prev.type === SqlTokenType.LineComment) {
+                needsBreak = true;
+            }
+
             if (!isFirstToken && isComplex) {
                 const prevUpper = prev ? prev.text.toUpperCase() : '';
+                // `LEFT(...)` / `RIGHT(...)` followed by `(` are SQL string functions, not JOIN clauses.
+                const isFuncCallKeyword = (upperText === SQL.KEYWORDS.LEFT || upperText === SQL.KEYWORDS.RIGHT) &&
+                    next !== null && next.text === '(';
 
-                if (token.type === SqlTokenType.Keyword && SQL.FORMATTING.BREAK_BEFORE.has(upperText)) {
+                if (token.type === SqlTokenType.Keyword && !isFuncCallKeyword && SQL.FORMATTING.BREAK_BEFORE.has(upperText)) {
                     if (upperText === SQL.KEYWORDS.JOIN && prev && SQL.FORMATTING.JOIN_MODIFIERS.has(prevUpper)) {
                         needsBreak = false;
                     } else if (upperText === SQL.KEYWORDS.INTO && prevUpper === SQL.KEYWORDS.INSERT) {
@@ -156,6 +218,12 @@ export class SqlFormatter {
                 if ((style === 'canonicalCompact' || style === 'expanded') &&
                     token.type === SqlTokenType.Keyword &&
                     SQL.FORMATTING.INDENTED.has(upperText)) {
+                    needsBreak = true;
+                    extraIndent = this.indentString;
+                }
+
+                if (style === 'expanded' && inSelectColumns && parenDepth === 0 &&
+                    prev && (prevUpper === SQL.KEYWORDS.SELECT || prev.text === ',')) {
                     needsBreak = true;
                     extraIndent = this.indentString;
                 }
@@ -187,11 +255,13 @@ export class SqlFormatter {
                 }
 
                 if (!needsBreak && prev && maxLineLength > 0 && (style === 'canonicalCompact' || style === 'expanded')) {
-                    const spaceLen = this.shouldAddSqlSpace(prev, token) ? 1 : 0;
+                    const spaceLen = this.shouldAddSqlSpace(prevPrev, prev, token) ? 1 : 0;
                     const projectedLen = currentLineLen + spaceLen + tokenText.length;
 
                     const canBreak = prev.text === ',' ||
-                        ((token.type === SqlTokenType.Keyword || token.type === SqlTokenType.Identifier) && prev.text !== '.');
+                        ((token.type === SqlTokenType.Keyword ||
+                            token.type === SqlTokenType.Identifier ||
+                            token.type === SqlTokenType.DelimitedIdentifier) && prev.text !== '.');
 
                     if (projectedLen > maxLineLength && canBreak && prev.text !== '(') {
                         needsBreak = true;
@@ -202,9 +272,10 @@ export class SqlFormatter {
 
             if (needsBreak) {
                 const parenIndent = this.indentString.repeat(parenDepth);
-                result += `\n${baseIndent}${parenIndent}${extraIndent}`;
-                currentLineLen = baseIndent.length + parenIndent.length + extraIndent.length;
-            } else if (prev && this.shouldAddSqlSpace(prev, token)) {
+                const lineIndent = `${baseIndent}${parenIndent}${extraIndent}`;
+                result += `\n${lineIndent}`;
+                currentLineLen = this.visualWidth(lineIndent);
+            } else if (prev && this.shouldAddSqlSpace(prevPrev, prev, token)) {
                 result += ' ';
                 currentLineLen += 1;
             }
@@ -220,8 +291,22 @@ export class SqlFormatter {
 
     // --- Spacing ---
 
-    private shouldAddSqlSpace(prev: SqlToken, curr: SqlToken): boolean {
-        if (prev.type === SqlTokenType.Keyword && curr.text === '(') { return true; }
+    private shouldAddSqlSpace(prevPrev: SqlToken | null, prev: SqlToken, curr: SqlToken): boolean {
+        if (curr.type === SqlTokenType.LineComment || curr.type === SqlTokenType.BlockComment) {
+            return true;
+        }
+        if (prev.type === SqlTokenType.BlockComment) {
+            return curr.text !== ')' && curr.text !== ',';
+        }
+        if (prev.text === '@') { return false; }
+        // Function-like keywords (`LEFT(`, `RIGHT(`) stay attached to `(`.
+        if (prev.type === SqlTokenType.Keyword && curr.text === '(') {
+            const upper = prev.text.toUpperCase();
+            if (upper === SQL.KEYWORDS.LEFT || upper === SQL.KEYWORDS.RIGHT) {
+                return false;
+            }
+            return true;
+        }
         if (prev.text === '(') { return false; }
         if (curr.text === ')') { return false; }
         if (curr.text === ',') { return false; }
@@ -229,13 +314,31 @@ export class SqlFormatter {
         if (prev.text === '.' || curr.text === '.') { return false; }
 
         if (prev.type === SqlTokenType.Operator || curr.type === SqlTokenType.Operator) {
+            // Only attach `+`/`-` directly to a number when unary (not after a value like `Total - 1`).
             if ((prev.text === '-' || prev.text === '+') && curr.type === SqlTokenType.Number) {
-                return false;
+                const prevPrevIsValue = prevPrev !== null && (
+                    prevPrev.type === SqlTokenType.Identifier ||
+                    prevPrev.type === SqlTokenType.DelimitedIdentifier ||
+                    prevPrev.type === SqlTokenType.OdbcEscape ||
+                    prevPrev.type === SqlTokenType.String ||
+                    prevPrev.type === SqlTokenType.Number ||
+                    prevPrev.type === SqlTokenType.Placeholder ||
+                    prevPrev.text === ')'
+                );
+                return prevPrevIsValue;
             }
             return true;
         }
 
-        const isAtom = (t: SqlToken) => t.type === SqlTokenType.Keyword || t.type === SqlTokenType.Identifier || t.type === SqlTokenType.Number || t.type === SqlTokenType.Placeholder || t.type === SqlTokenType.String;
+        const isAtom = (t: SqlToken) =>
+            t.type === SqlTokenType.Keyword ||
+            t.type === SqlTokenType.Identifier ||
+            t.type === SqlTokenType.DelimitedIdentifier ||
+            t.type === SqlTokenType.OdbcEscape ||
+            t.type === SqlTokenType.Number ||
+            t.type === SqlTokenType.Placeholder ||
+            t.type === SqlTokenType.String ||
+            t.text === '@';
 
         if (isAtom(prev) && isAtom(curr)) { return true; }
         if (prev.text === ')' && isAtom(curr)) { return true; }

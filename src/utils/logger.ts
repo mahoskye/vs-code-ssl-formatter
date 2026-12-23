@@ -78,21 +78,17 @@ export class Logger {
     }
 
     /**
-     * Log a warning message
+     * Log a warning message (always logged so actionable issues stay visible)
      */
     static warn(message: string, ...args: any[]): void {
-        if (this.configLevel >= ConfigLogLevel.Info) {
-            this.outputChannel?.warn(this.formatMessage(message, args));
-        }
+        this.outputChannel?.warn(this.formatMessage(message, args));
     }
 
     /**
-     * Log an error message
+     * Log an error message (always logged so startup/runtime failures stay visible)
      */
     static error(message: string | Error, ...args: any[]): void {
-        if (this.configLevel >= ConfigLogLevel.Info) {
-            this.outputChannel?.error(this.formatMessage(message, args));
-        }
+        this.outputChannel?.error(this.formatMessage(message, args));
     }
 
     /**

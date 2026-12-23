@@ -241,6 +241,231 @@ describe("SSL Block Closer — decideBlockCloser", () => {
             expect(decideBlockCloser(lines, 0, 1)).to.be.null;
         });
 
+        it("skips unmatched quotes inside :BEGININLINECODE and :REGION bodies so blocks below still close", () => {
+            const inlineLines = [
+                ":BEGININLINECODE Q;",
+                "SELECT 'unclosed",
+                ":ENDINLINECODE;",
+                ":IF bOk;",
+                "",
+            ];
+            const inlineDecision = decideBlockCloser(inlineLines, 3, 4);
+            expect(inlineDecision).to.not.be.null;
+            expect(inlineDecision!.family.closerText).to.equal(":ENDIF;");
+
+            const regionLines = [
+                ":REGION Raw;",
+                "don't close me",
+                ":ENDREGION;",
+                ":IF bOk;",
+                "",
+            ];
+            const regionDecision = decideBlockCloser(regionLines, 3, 4);
+            expect(regionDecision).to.not.be.null;
+            expect(regionDecision!.family.closerText).to.equal(":ENDIF;");
+        });
+
+        it("does not insert a closer for :IF inside :BEGININLINECODE or :REGION bodies", () => {
+            const inlineLines = [
+                ":BEGININLINECODE Q;",
+                ":IF bRaw;",
+                "",
+                ":ENDINLINECODE;",
+            ];
+            expect(decideBlockCloser(inlineLines, 1, 2)).to.be.null;
+
+            const regionLines = [
+                ":REGION Raw;",
+                ":IF bRaw;",
+                "",
+                ":ENDREGION;",
+            ];
+            expect(decideBlockCloser(regionLines, 1, 2)).to.be.null;
+        });
+
+        it("does not insert a duplicate closer for a single-line already-closed block or mid-line Enter", () => {
+            expect(decideBlockCloser([":IF bOk; x := 1; :ENDIF;", ""], 0, 1)).to.be.null;
+            expect(decideBlockCloser([":IF bOk;", "x := 1;"], 0, 1)).to.be.null;
+        });
+
+        it("handles same-line :REGION body opener and ignores bare :ENDREGION without semicolon", () => {
+            const sameLineRegion = [
+                ":REGION Payload;{",
+                '  "unclosed',
+                "}:ENDREGION;",
+                ":IF bOk;",
+                "",
+            ];
+            const decision = decideBlockCloser(sameLineRegion, 3, 4);
+            expect(decision).to.not.be.null;
+            expect(decision!.family.closerText).to.equal(":ENDIF;");
+
+            const bareEndRegion = [
+                ":REGION Notes;",
+                ":ENDREGION without semicolon",
+                ":IF bFake;",
+                "",
+                ":ENDREGION;",
+            ];
+            expect(decideBlockCloser(bareEndRegion, 2, 3)).to.be.null;
+        });
+
+        it("inserts :ENDINLINECODE; after :BEGININLINECODE and respects existing/mid-line/single-line closers", () => {
+            // Inserts closer on unclosed opener (unquoted and quoted names)
+            const unquoted = decideBlockCloser([":BEGININLINECODE MySnippet;", ""], 0, 1);
+            expect(unquoted).to.not.be.null;
+            expect(unquoted!.family.closerText).to.equal(":ENDINLINECODE;");
+            expect(unquoted!.insertText).to.equal("\n:ENDINLINECODE;");
+
+            const quoted = decideBlockCloser(['\t:BEGININLINECODE "MySnippet";', "\t"], 0, 1);
+            expect(quoted).to.not.be.null;
+            expect(quoted!.insertText).to.equal("\n\t:ENDINLINECODE;");
+
+            // Does not duplicate when line-leading or mid-line closer already exists
+            expect(decideBlockCloser([":BEGININLINECODE Q;", "", "SELECT 1", ":ENDINLINECODE;"], 0, 1)).to.be.null;
+            expect(decideBlockCloser([":BEGININLINECODE Q;", "", "SELECT 1:ENDINLINECODE;"], 0, 1)).to.be.null;
+            expect(decideBlockCloser([":REGION Payload;", "", '{"a": 1}:ENDREGION;'], 0, 1)).to.be.null;
+
+            // Single-line already-closed block gets no duplicate closer
+            expect(decideBlockCloser([":BEGININLINECODE Q;SELECT 1:ENDINLINECODE;", ""], 0, 1)).to.be.null;
+
+            // Bare :ENDINLINECODE without semicolon does NOT satisfy the opener
+            const bareCloser = decideBlockCloser([":BEGININLINECODE Q;", "", ":ENDINLINECODE without semicolon"], 0, 1);
+            expect(bareCloser).to.not.be.null;
+            expect(bareCloser!.family.closerText).to.equal(":ENDINLINECODE;");
+
+            // New :BEGININLINECODE above an existing closed :BEGININLINECODE still gets its own closer
+            const aboveExisting = decideBlockCloser([
+                ":BEGININLINECODE NewBlock;",
+                "",
+                ":BEGININLINECODE ExistingBlock;",
+                "SELECT 1",
+                ":ENDINLINECODE;",
+            ], 0, 1);
+            expect(aboveExisting).to.not.be.null;
+            expect(aboveExisting!.family.closerText).to.equal(":ENDINLINECODE;");
+
+            // :BEGININLINECODE inside a :REGION body does not trigger a closer
+            expect(decideBlockCloser([":REGION Outer;", ":BEGININLINECODE Inner;", "", ":ENDREGION;"], 1, 2)).to.be.null;
+        });
+
+        it("inserts closer for new :REGION/:BEGININLINECODE above existing same-line-body blocks", () => {
+            const regionAboveSameLine = decideBlockCloser([
+                ":REGION NewRegion;",
+                "",
+                ":REGION Payload;{",
+                '  "a": 1',
+                "}:ENDREGION;",
+            ], 0, 1);
+            expect(regionAboveSameLine).to.not.be.null;
+            expect(regionAboveSameLine!.family.closerText).to.equal(":ENDREGION;");
+
+            const inlineAboveSameLine = decideBlockCloser([
+                ":BEGININLINECODE NewSnippet;",
+                "",
+                ":BEGININLINECODE Existing;SELECT 1",
+                "FROM Dual",
+                ":ENDINLINECODE;",
+            ], 0, 1);
+            expect(inlineAboveSameLine).to.not.be.null;
+            expect(inlineAboveSameLine!.family.closerText).to.equal(":ENDINLINECODE;");
+
+            const inlineAboveSingleLineTrailingComment = decideBlockCloser([
+                ":BEGININLINECODE NewSnippet;",
+                "",
+                ":BEGININLINECODE Single;SELECT 1:ENDINLINECODE; /* note ;",
+            ], 0, 1);
+            expect(inlineAboveSingleLineTrailingComment).to.not.be.null;
+            expect(inlineAboveSingleLineTrailingComment!.family.closerText).to.equal(":ENDINLINECODE;");
+        });
+
+        it("isolates quotes inside single-line raw blocks and tracks SSL comments/strings trailing mid-line raw closers", () => {
+            // Single-line raw block containing an unmatched quote must NOT leak into blocks below
+            const afterSingleRegion = [
+                ":REGION Note;don't touch:ENDREGION;",
+                ":IF bOk;",
+                "",
+            ];
+            expect(classifyLineStarts(afterSingleRegion)).to.deep.equal([true, true, true]);
+            const dRegion = decideBlockCloser(afterSingleRegion, 1, 2);
+            expect(dRegion).to.not.be.null;
+            expect(dRegion!.family.closerText).to.equal(":ENDIF;");
+
+            const afterSingleInline = [
+                ":BEGININLINECODE Q;SELECT 'unclosed:ENDINLINECODE;",
+                ":IF bOk;",
+                "",
+            ];
+            expect(classifyLineStarts(afterSingleInline)).to.deep.equal([true, true, true]);
+            const dInline = decideBlockCloser(afterSingleInline, 1, 2);
+            expect(dInline).to.not.be.null;
+            expect(dInline!.family.closerText).to.equal(":ENDIF;");
+
+            // Trailing SSL comment or string opened after a mid-line raw closer must suppress blocks inside it
+            const commentAfterRegionClose = [
+                ":REGION Payload;{",
+                '  "a": 1',
+                "}:ENDREGION; /* start comment",
+                ":IF bCommentedOut;",
+                "",
+                "end comment ;",
+            ];
+            expect(classifyLineStarts(commentAfterRegionClose)[3]).to.be.false;
+            expect(decideBlockCloser(commentAfterRegionClose, 3, 4)).to.be.null;
+
+            const stringAfterInlineClose = [
+                ":BEGININLINECODE Q;",
+                'SELECT 1:ENDINLINECODE; s := "',
+                ":IF bInString;",
+                "",
+                '";',
+            ];
+            expect(classifyLineStarts(stringAfterInlineClose)[2]).to.be.false;
+            expect(decideBlockCloser(stringAfterInlineClose, 2, 3)).to.be.null;
+        });
+
+        it("recognizes :REGION and :BEGININLINECODE opened after a comment or statement on the same line", () => {
+            const afterInlineComment = [
+                "/* note; :REGION Raw;",
+                "don't touch",
+                ":ENDREGION;",
+                ":IF bOk;",
+                "",
+            ];
+            expect(classifyLineStarts(afterInlineComment)).to.deep.equal([true, false, true, true, true]);
+            expect(decideBlockCloser(afterInlineComment, 3, 4)?.family.closerText).to.equal(":ENDIF;");
+
+            const afterMultilineComment = [
+                "/* multi",
+                "end ; :REGION Raw;",
+                "don't",
+                ":ENDREGION;",
+                ":IF bOk;",
+                "",
+            ];
+            expect(classifyLineStarts(afterMultilineComment)).to.deep.equal([true, false, false, true, true, true]);
+            expect(decideBlockCloser(afterMultilineComment, 4, 5)?.family.closerText).to.equal(":ENDIF;");
+
+            const afterStatement = [
+                "x := 1; :BEGININLINECODE Q;",
+                "SELECT 'unclosed",
+                ":ENDINLINECODE;",
+                ":IF bOk;",
+                "",
+            ];
+            expect(classifyLineStarts(afterStatement)).to.deep.equal([true, false, true, true, true]);
+            expect(decideBlockCloser(afterStatement, 3, 4)?.family.closerText).to.equal(":ENDIF;");
+
+            // Member property access `oObj:Region := 1;` must NOT falsely enter raw region mode
+            const memberProp = [
+                "oObj:Region := 1;",
+                ":IF bOk;",
+                "",
+            ];
+            expect(classifyLineStarts(memberProp)).to.deep.equal([true, true, true]);
+            expect(decideBlockCloser(memberProp, 1, 2)?.family.closerText).to.equal(":ENDIF;");
+        });
+
     });
 
     describe("classifyLineStarts helper (mini-lexer)", () => {
@@ -301,6 +526,7 @@ describe("SSL Block Closer — decideBlockCloser", () => {
                 [
                     ":ENDCASE;",
                     ":ENDIF;",
+                    ":ENDINLINECODE;",
                     ":ENDPROC;",
                     ":ENDREGION;",
                     ":ENDTRY;",

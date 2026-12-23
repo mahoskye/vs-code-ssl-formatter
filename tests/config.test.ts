@@ -61,4 +61,49 @@ describe("Contributed settings", () => {
             .map(([, key]) => key);
         expect(unread).to.deep.equal([]);
     });
+
+    it("never double-prefixes ssl.* keys on a getConfiguration('ssl') handle", () => {
+        // Reading CONFIG_KEYS.* (which start with 'ssl.') or literal 'ssl.*' off
+        // a variable created by getConfiguration('ssl') queries 'ssl.ssl.*' in
+        // VS Code and silently falls back to defaults.
+        for (const file of sourceFiles(join(ROOT, "src"))) {
+            const text = readFileSync(file, "utf-8");
+            const sslVars = [...text.matchAll(/\b(?:const|let)\s+(\w+)\s*=\s*vscode\.workspace\.getConfiguration\(\s*["']ssl["']/g)]
+                .map(m => m[1]);
+            for (const varName of sslVars) {
+                const doublePrefix = new RegExp(`\\b${varName}\\.(?:get|update|inspect)(?:<[^(]*>)?\\(\\s*(?:CONFIG_KEYS\\.|["']ssl\\.)`, "g");
+                expect(text.match(doublePrefix) ?? [], `${file} double-prefixes via ${varName}`).to.deep.equal([]);
+            }
+        }
+    });
+
+    it("numeric setting bounds stay within starlims-lsp accepted ranges and use integer type", () => {
+        const props = contributed as Record<string, { type?: string; minimum?: number; maximum?: number }>;
+        expect(props["ssl.format.blankLinesBetweenProcs"].minimum).to.equal(0);
+        expect(props["ssl.format.blankLinesBetweenProcs"].maximum).to.equal(3);
+        expect(props["ssl.format.sql.indentSpaces"].minimum).to.equal(1);
+        expect(props["ssl.format.sql.indentSpaces"].maximum).to.equal(8);
+        expect(props["ssl.format.indentWidth"].minimum).to.equal(1);
+        expect(props["ssl.format.indentWidth"].maximum).to.equal(8);
+        expect(props["ssl.format.wrapLength"].minimum).to.equal(0);
+        expect(props["ssl.format.wrapLength"].maximum).to.equal(200);
+        expect(props["ssl.intellisense.inlayHints.minParameterCount"].minimum).to.be.at.least(1);
+        expect(props["ssl.intellisense.inlayHints.minParameterCount"].maximum).to.be.at.most(20);
+
+        for (const key of [
+            "ssl.format.indentWidth",
+            "ssl.format.wrapLength",
+            "ssl.format.blankLinesBetweenProcs",
+            "ssl.format.maxConsecutiveBlankLines",
+            "ssl.format.sql.indentSpaces",
+            "ssl.diagnostics.maxProcedureCodeLines",
+            "ssl.diagnostics.maxScriptCodeLines",
+            "ssl.diagnostics.maxScriptProcedures",
+            "ssl.diagnostics.maxScriptBytes",
+            "ssl.styleGuide.limitBlockDepth",
+            "ssl.intellisense.inlayHints.minParameterCount"
+        ]) {
+            expect(props[key].type, key).to.equal("integer");
+        }
+    });
 });

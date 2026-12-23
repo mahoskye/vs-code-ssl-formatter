@@ -32,7 +32,8 @@ export interface Statement {
 }
 
 const WORD = /\w+/y;
-const END_REGION = /^[ \t]*:ENDREGION\b|:ENDREGION[ \t]*;/gim;
+const END_REGION = /:ENDREGION\s*;/gi;
+const END_INLINE_CODE = /:ENDINLINECODE\s*;/gi;
 
 /**
  * The statements of `text` in order. An unfinished one at the end of the
@@ -66,6 +67,8 @@ export function scanStatements(text: string): Statement[] {
 				statements.push({ keyword, tokens, hasComment, start: first.start, end: pos });
 				if (keyword === 'REGION') {
 					pos = endOfRegionBody(text, pos);
+				} else if (keyword === 'BEGININLINECODE') {
+					pos = endOfInlineCodeBody(text, pos);
 				}
 			}
 			tokens = [];
@@ -150,7 +153,8 @@ function endOfScope(statements: readonly Statement[], index: number): number {
 /** After a value `[` is a subscript; anywhere else it opens a string. */
 function endsValue(token: Token | undefined): boolean {
 	return token !== undefined && (
-		token.kind === 'word' || token.kind === 'string' || token.text === ')' || token.text === ']'
+		token.kind === 'word' || token.kind === 'string' ||
+		token.text === ')' || token.text === ']' || token.text === '}'
 	);
 }
 
@@ -186,5 +190,11 @@ function endOfString(text: string, start: number): number {
 function endOfRegionBody(text: string, start: number): number {
 	END_REGION.lastIndex = start;
 	const match = END_REGION.exec(text);
+	return match ? match.index : text.length;
+}
+
+function endOfInlineCodeBody(text: string, start: number): number {
+	END_INLINE_CODE.lastIndex = start;
+	const match = END_INLINE_CODE.exec(text);
 	return match ? match.index : text.length;
 }

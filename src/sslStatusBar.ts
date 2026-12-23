@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { getServerVersion, isClientRunning } from './lspClient';
+import { getServerVersion, isClientRunning, setClientStateChangeHandler } from './lspClient';
 import { Logger } from './utils/logger';
 import { renderStatus } from './utils/statusRenderer';
 
@@ -28,10 +28,15 @@ export function registerStatusBar(context: vscode.ExtensionContext): void {
     context.subscriptions.push(
         vscode.window.onDidChangeActiveTextEditor(() => refresh())
     );
+    context.subscriptions.push(
+        vscode.workspace.onDidOpenTextDocument(() => refresh())
+    );
+    setClientStateChangeHandler(() => refresh());
+    context.subscriptions.push({ dispose: () => setClientStateChangeHandler(undefined) });
 
     refresh();
-    // The inventory loads asynchronously after activation; refresh shortly
-    // after so the entry counts populate without requiring an editor switch.
+    // Refresh once shortly after activation in case the server's initialize
+    // result settles after the initial active-editor render.
     const t = setTimeout(refresh, 1500);
     context.subscriptions.push({ dispose: () => clearTimeout(t) });
 }

@@ -31,6 +31,7 @@ export const SQL = {
         LEFT: "LEFT",
         RIGHT: "RIGHT",
         FULL: "FULL",
+        OUTER: "OUTER",
         CROSS: "CROSS",
         GROUP: "GROUP",
         BY: "BY",
@@ -62,7 +63,7 @@ export const SQL = {
 
         // Join modifiers - if followed by JOIN, don't break before JOIN
         JOIN_MODIFIERS: new Set([
-            "INNER", "LEFT", "RIGHT", "FULL", "CROSS"
+            "INNER", "LEFT", "RIGHT", "FULL", "OUTER", "CROSS"
         ]),
 
         // Keywords that get extra indentation (under WHERE)

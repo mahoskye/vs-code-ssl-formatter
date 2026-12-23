@@ -3,7 +3,7 @@
     "This file is generated from mahoskye/ssl-style-guide/ssl-style-guide/ssl.tmLanguage.updated.json, the canonical SSL TextMate grammar.",
     "Do not edit it here. Change the grammar upstream, then run `npm run sync:grammar` (see #113)."
   ],
-  "version": "https://github.com/mahoskye/ssl-style-guide/commit/a9b143a36e9308edc2c9a00e045284cb51ab0345",
+  "version": "https://github.com/mahoskye/ssl-style-guide/commit/f4332684ab532ca5a36a6d0e068cb489e2dbdc21",
   "name": "STARLIMS Scripting Language",
   "scopeName": "source.ssl",
   "patterns": [
@@ -125,7 +125,7 @@
     },
     "string-bracket": {
       "name": "string.quoted.other.bracket.ssl",
-      "match": "(?<![:\\w\\)\\}\\]])\\[(?:[^\\[\\]]|\\[[^\\]]*\\])*\\]"
+      "match": "(?<![:\\w\\)\\}\\]\"'])\\[(?:[^\\[\\]]|\\[[^\\]]*\\])*\\]"
     },
     "builtInFunctions": {
       "patterns": [
@@ -149,7 +149,7 @@
     },
     "number": {
       "name": "constant.numeric.ssl",
-      "match": "\\b\\d+(?:\\.\\d+[eE][+-]?\\d+|\\.\\d+)?\\b"
+      "match": "(?<![\\w.])(?:\\d+(?:\\.\\d+[eE][+-]?\\d+|\\.\\d+)?\\b|\\.\\d+(?![.\\w]))"
     },
     "keywords-colon": {
       "name": "keyword.control.ssl",
@@ -385,11 +385,15 @@
       "patterns": [
         {
           "name": "string.quoted.double.identifier.ssl",
-          "match": "\"[A-Za-z_][A-Za-z0-9_]*\""
+          "match": "\"[^\"]+\""
+        },
+        {
+          "name": "string.quoted.single.identifier.ssl",
+          "match": "'[^']+'"
         },
         {
           "name": "variable.other.ssl",
-          "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b"
+          "match": "(?<![\"'\\[\\w])[A-Za-z_][A-Za-z0-9_]*(?![\"'\\]\\w])"
         }
       ]
     },

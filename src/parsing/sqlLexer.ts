@@ -2,13 +2,17 @@
 export enum SqlTokenType {
     Keyword,
     Identifier,
+    DelimitedIdentifier,
+    OdbcEscape,
     String,
     Number,
     Operator,
     Punctuation,
     Whitespace,
     Unknown,
-    Placeholder
+    Placeholder,
+    LineComment,
+    BlockComment
 }
 
 export interface SqlToken {
@@ -48,9 +52,21 @@ export class SqlLexer {
                 tokens.push(this.readBlockComment());
             } else if (char === "'" || char === '"') {
                 tokens.push(this.readString());
+            } else if ((char === 'N' || char === 'n') && this.peek() === "'") {
+                // T-SQL/Oracle Unicode string literal: N'...'
+                tokens.push(this.readUnicodeString());
+            } else if (char === '[') {
+                // T-SQL delimited identifier: [Order Details] (with ]] escape)
+                tokens.push(this.readBracketIdentifier());
+            } else if (char === '{') {
+                // ODBC escape sequence: { d '2026-01-01' }, { fn LEFT(Name, 3) }
+                tokens.push(this.readOdbcEscape());
             } else if (char === '?') {
                 // SSL parameter: ?varName?
                 tokens.push(this.readSslParameter());
+            } else if (char === '@' && /[a-zA-Z_@]/.test(this.peek())) {
+                // Named SQL parameter (@Order, @nId) or system variable (@@ROWCOUNT)
+                tokens.push(this.readAtParameter());
             } else if (/[0-9]/.test(char)) {
                 tokens.push(this.readNumber());
             } else if (/[a-zA-Z_]/.test(char)) {
@@ -91,11 +107,11 @@ export class SqlLexer {
         // -- comment
         text += this.input[this.pos]; this.advance();
         text += this.input[this.pos]; this.advance();
-        while (this.pos < this.input.length && this.input[this.pos] !== '\n') {
+        while (this.pos < this.input.length && this.input[this.pos] !== '\n' && this.input[this.pos] !== '\r') {
             text += this.input[this.pos];
             this.advance();
         }
-        return { type: SqlTokenType.Whitespace, text, line, column: col, offset: start }; // Treat as WS or distinct? Treating as WS for now often simplifies
+        return { type: SqlTokenType.LineComment, text, line, column: col, offset: start };
     }
 
     private readBlockComment(): SqlToken {
@@ -109,9 +125,9 @@ export class SqlLexer {
             const char = this.input[this.pos];
             text += char;
             this.advance();
-            if (char === '/' && text.endsWith('*/')) { break; }
+            if (char === '/' && text.length >= 4 && text.endsWith('*/')) { break; }
         }
-        return { type: SqlTokenType.Whitespace, text, line, column: col, offset: start };
+        return { type: SqlTokenType.BlockComment, text, line, column: col, offset: start };
     }
 
     private readString(): SqlToken {
@@ -137,6 +153,67 @@ export class SqlLexer {
             }
         }
         return { type: SqlTokenType.String, text, line, column: col, offset: start };
+    }
+
+    private readUnicodeString(): SqlToken {
+        const start = this.pos;
+        const line = this.line;
+        const col = this.column;
+        const prefix = this.input[this.pos];
+        this.advance();
+        const quoted = this.readString();
+        return { type: SqlTokenType.String, text: prefix + quoted.text, line, column: col, offset: start };
+    }
+
+    private readBracketIdentifier(): SqlToken {
+        const start = this.pos;
+        const line = this.line;
+        const col = this.column;
+        let text = '[';
+        this.advance();
+        while (this.pos < this.input.length) {
+            const char = this.input[this.pos];
+            text += char;
+            this.advance();
+            if (char === ']') {
+                // T-SQL escapes literal `]` inside `[...]` as `]]`.
+                if (this.peek(0) === ']') {
+                    text += this.input[this.pos];
+                    this.advance();
+                } else {
+                    break;
+                }
+            }
+        }
+        return { type: SqlTokenType.DelimitedIdentifier, text, line, column: col, offset: start };
+    }
+
+    private readOdbcEscape(): SqlToken {
+        const start = this.pos;
+        const line = this.line;
+        const col = this.column;
+        let text = '{';
+        let depth = 1;
+        this.advance();
+        while (this.pos < this.input.length && depth > 0) {
+            const char = this.input[this.pos];
+            if (char === "'" || char === '"') {
+                text += this.readString().text;
+                continue;
+            }
+            if (char === '[') {
+                text += this.readBracketIdentifier().text;
+                continue;
+            }
+            text += char;
+            this.advance();
+            if (char === '{') {
+                depth++;
+            } else if (char === '}') {
+                depth--;
+            }
+        }
+        return { type: SqlTokenType.OdbcEscape, text, line, column: col, offset: start };
     }
 
     private readNumber(): SqlToken {
@@ -249,6 +326,22 @@ export class SqlLexer {
         }
 
         // Treat SSL parameters AND single ? as Placeholders
+        return { type: SqlTokenType.Placeholder, text, line, column: col, offset: start };
+    }
+
+    private readAtParameter(): SqlToken {
+        const start = this.pos;
+        const line = this.line;
+        const col = this.column;
+        let text = "";
+        while (this.pos < this.input.length && this.input[this.pos] === '@') {
+            text += '@';
+            this.advance();
+        }
+        while (this.pos < this.input.length && /[a-zA-Z0-9_]/.test(this.input[this.pos])) {
+            text += this.input[this.pos];
+            this.advance();
+        }
         return { type: SqlTokenType.Placeholder, text, line, column: col, offset: start };
     }
 
