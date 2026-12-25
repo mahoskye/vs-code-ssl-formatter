@@ -68,10 +68,10 @@ it, the corpus file count, and diagnostic counts per rule slug:
 
 ```json
 {
-    "lspVersion": "0.36.0",
+    "lspVersion": "0.39.0",
     "corpus": "starlims-corpus/script-codebase",
     "corpusFiles": 10170,
-    "totals": { "warning": 5112, "hint": 1719, "error": 352 },
+    "totals": { "warning": 5112, "hint": 1719, "error": 357 },
     "codes": {
         "sql_injection": { "warning": 3022 }
     }

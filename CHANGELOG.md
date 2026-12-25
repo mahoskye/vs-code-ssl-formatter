@@ -5,6 +5,76 @@ All notable changes to the "STARLIMS Scripting Language" extension will be docum
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.29.0] - 2026-12-24
+
+Bundles **starlims-lsp v0.39.0** (from v0.36.0).
+
+**Three new errors are on by default**, so a file that was clean can show an
+error now:
+
+- `sql_values_misplaced`: a values array in the wrong argument of a SQL
+  function, such as `RunSQL(sSQL, {sId})`, which passes the values as the
+  connection name and fails when it runs. Write `RunSQL(sSQL,, {sId})`.
+- `bare_keyword_statement`: `EXITFOR;`, `EXITWHILE;`, `EXITCASE;`, `LOOP;` or
+  `RETURN;` without its colon, also in a `:BEGININLINECODE` block. It compiles
+  as a variable and fails when the line runs.
+- `datasource_sql_colon_placeholder`: `:name` in the SQL of a data source whose
+  header has a parameter of that name. The marker gets no value; write `@name`.
+
+To lower or turn off one of them, list it in `ssl.diagnostics.rules`.
+
+### Formatting changes
+- **A `*/` left after a comment's `;` stays where it is.** `/* text; */` was
+  split into `* /` on a line of its own. No other file of the corpus formats
+  differently.
+
+### Added
+- **Settings by workspace folder.** In a workspace with several folders, each
+  folder's `.vscode/settings.json` can now set its own `ssl.*` values:
+  diagnostics, formatting, inlay hints, CodeLens, Format SQL and format on save
+  follow the document's folder. Before, VS Code ignored these settings there.
+  `ssl.editor.autoInsertBlockClosers`,
+  `ssl.intellisense.signatureHelp.autoTrigger` and `ssl.trace.server` still hold
+  for the whole window.
+- **Three settings, all off by default:**
+  - `ssl.diagnostics.undeclaredVariables` reports the use of a variable the
+    script does not declare (`undeclared_variable`).
+  - `ssl.diagnostics.sqlParams` reports a `?name?` SQL placeholder whose name no
+    declared variable has (`invalid_sql_param`).
+  - `ssl.diagnostics.unknownScripts` reports an `ExecFunction` or `DoProc` target
+    whose category or script is not in the workspace (`unknown_script`, new).
+    Turn it on where the workspace holds the whole system.
+- **New quick fixes from the server**, applied by Fix All as well:
+  `bare_keyword_statement` (writes the colon), `datasource_sql_colon_placeholder`
+  (writes `@name`), `comment_text_after_terminator` for `/* text; */` (removes the
+  `*/`), and `bare_logical_operator` for `:AND.` and `:OR.`. A fix for
+  `comment_swallows_code` ends the comment at its `*/`; Fix All leaves that one
+  alone, because the code behind the comment runs from then on.
+- **Four new rule slugs** in `ssl.diagnostics.rules` autocomplete (166 total):
+  the three errors above and `unknown_script`.
+
+### Changed
+- **Renaming a method edits its calls** (`Me:Name()`, `Base:Name()` and
+  `oVar:Name()`) where the class of the receiver is settled. Calls it leaves are
+  named in a message.
+- **A one-part `DoProc("Name")` is followed through `:INCLUDE`** by Go to
+  Definition, Find All References, hover and semantic highlighting.
+
+### Fixed
+- **`/* text; */` gets the right advice:** the `*/` has to go, not the `;`. Each
+  such comment is reported, and false errors that only the `*/` caused, such as
+  `parameters_first`, are gone.
+- **Code actions are fast in files with many findings.** Moving the cursor in a
+  file with 400 of them could take seconds.
+- **Format Selection keeps a `:LABEL` that goes on to the next line whole.**
+
+### Maintenance
+- The corpus baseline (`tests/corpus-baseline.json`) is re-stamped for
+  starlims-lsp v0.39.0: errors go from 352 to 357 over 10,170 files, and
+  warnings and hints are unchanged.
+- Integration tests run a second time on a workspace of two folders
+  (`tests/multiroot/`).
+
 ## [1.28.0] - 2026-12-22
 
 Bundles **starlims-lsp v0.36.0** and syncs the TextMate grammar from
@@ -2100,7 +2170,8 @@ For issues, feature requests, or questions:
 ---
 
 <!-- Release links. Versions without one were never tagged: 1.20.0, 1.14.0, 1.9.1, 1.8.0, 1.7.0, 1.6.0, 1.5.1, 1.5.0, 1.4.0, 1.3.1, 1.3.0, 1.2.5, 1.1.0, 0.4.0, 0.1.0. -->
-[Unreleased]: https://github.com/mahoskye/vs-code-ssl-formatter/compare/v1.28.0...HEAD
+[Unreleased]: https://github.com/mahoskye/vs-code-ssl-formatter/compare/v1.29.0...HEAD
+[1.29.0]: https://github.com/mahoskye/vs-code-ssl-formatter/compare/v1.28.0...v1.29.0
 [1.28.0]: https://github.com/mahoskye/vs-code-ssl-formatter/compare/v1.27.1...v1.28.0
 [1.27.1]: https://github.com/mahoskye/vs-code-ssl-formatter/compare/v1.27.0...v1.27.1
 [1.27.0]: https://github.com/mahoskye/vs-code-ssl-formatter/compare/v1.26.0...v1.27.0

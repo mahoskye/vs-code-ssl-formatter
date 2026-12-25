@@ -29,6 +29,12 @@ decisions behind them are in [AGENTS.md](../AGENTS.md).
   `initializationOptions` and, on any `ssl` or `editor.tabSize` change, in a
   `workspace/didChangeConfiguration` notification. The raw `ssl` section is
   never sent, because its key names are the extension's, not the server's.
+- **Settings by folder**: the server asks for section `ssl` of each workspace
+  folder, and of each open document outside every folder
+  (`workspace/configuration`). A middleware answers with
+  `getSSLConfiguration()` for that scope; the client's own answer would be the
+  raw section. A setting can differ by folder only with `"scope": "resource"` in
+  `package.json`: VS Code ignores others in a folder's `settings.json`.
 - **Tracing and output**: `ssl.trace.server` sets the client's message tracing.
   Server output and traces go to one **SSL Language Server** log channel that
   the extension creates once and shares with every client, so a restart

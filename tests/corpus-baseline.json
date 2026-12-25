@@ -1,11 +1,11 @@
 {
-    "lspVersion": "0.36.0",
+    "lspVersion": "0.39.0",
     "corpus": "starlims-corpus/script-codebase",
     "corpusFiles": 10170,
     "totals": {
         "warning": 5112,
         "hint": 1719,
-        "error": 352
+        "error": 357
     },
     "codes": {
         "arithmetic_type_mismatch": {
@@ -13,6 +13,9 @@
         },
         "assignment_in_condition": {
             "warning": 3
+        },
+        "bare_keyword_statement": {
+            "error": 1
         },
         "bare_logical_operator": {
             "error": 39
@@ -113,7 +116,7 @@
             "error": 10
         },
         "parameters_first": {
-            "error": 4
+            "error": 3
         },
         "parenthesize_mixed_logical": {
             "warning": 3
@@ -139,6 +142,9 @@
         },
         "sql_injection": {
             "warning": 3022
+        },
+        "sql_values_misplaced": {
+            "error": 5
         },
         "udobject_array_in_clause": {
             "warning": 1
