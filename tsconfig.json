@@ -18,7 +18,8 @@
         "src/**/*",
         "tests/runTest.ts",
         "tests/index.ts",
-        "tests/integration/**/*"
+        "tests/integration/**/*",
+        "tests/multiroot/**/*"
     ],
     "exclude": ["node_modules", ".vscode-test", "dev"]
 }

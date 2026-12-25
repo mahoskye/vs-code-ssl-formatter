@@ -59,7 +59,9 @@ then run **Extensions: Install from VSIX...** from the Command Palette.
   `keyword_uppercase`, `not_preferred_operator`, `dot_property_access`,
   `class_instantiation_curly`, `direct_procedure_call`, `doproc_in_class`,
   `execfunction_missing_quotes`, `scientific_notation`,
-  `equals_vs_strict_equals` and `prefer_exitcase`.
+  `bare_keyword_statement`, `comment_text_after_terminator`,
+  `datasource_sql_colon_placeholder`, `equals_vs_strict_equals` and
+  `prefer_exitcase`.
 - **Fix All** applies the fixes that keep what the script does. Use
   **Source Action...**, or run it on save:
 
@@ -161,7 +163,11 @@ Formatting, navigation and refactoring use VS Code's standard commands
 
 ## Settings
 
-Open **Settings → Extensions → SSL**, or edit `settings.json`.
+Open **Settings → Extensions → SSL**, or edit `settings.json`. In a workspace
+with several folders, each folder can have its own values in its
+`.vscode/settings.json`; `ssl.editor.autoInsertBlockClosers`,
+`ssl.intellisense.signatureHelp.autoTrigger` and `ssl.trace.server` hold for the
+whole window.
 
 ### Formatting
 
@@ -191,6 +197,9 @@ Open **Settings → Extensions → SSL**, or edit `settings.json`.
 | `ssl.diagnostics.rules` | `{}` | Per-rule severity overrides (see above). |
 | `ssl.diagnostics.infoDiagnostics` | `false` | Show the info tier. |
 | `ssl.diagnostics.unusedVariables` | `false` | Report variables that are declared but never used (hint). |
+| `ssl.diagnostics.undeclaredVariables` | `false` | Report the use of a variable the script does not declare (`undeclared_variable`, warning). |
+| `ssl.diagnostics.sqlParams` | `false` | Report a `?name?` placeholder whose name no declared variable has (`invalid_sql_param`, warning). |
+| `ssl.diagnostics.unknownScripts` | `false` | Report an `ExecFunction` or `DoProc` target whose category or script is not in the workspace (`unknown_script`, warning). For a workspace that holds the whole system. |
 | `ssl.diagnostics.endpointPatterns` | `[]` | Path substrings that mark endpoint scripts, which get `Request` and `Response` as predeclared. |
 | `ssl.diagnostics.maxProcedureCodeLines` | `80` | Code lines before `procedure_length_review` suggests a review; `0` disables. |
 | `ssl.diagnostics.maxScriptCodeLines` | `400` | Code lines before `script_size_review` suggests a review; `0` disables. |

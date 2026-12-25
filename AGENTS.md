@@ -45,12 +45,15 @@ ssl-style-guide's canonical TextMate grammar.
   purpose, such as suppression comments in a SQL data source.
 - **The server owns diagnostics.** It applies `ssl.diagnostics.rules` and
   suppression comments; the client only forwards settings (#107). Settings
-  reach the server only as the tree `getSSLConfiguration()` builds.
+  reach the server only as the tree `getSSLConfiguration()` builds, also in
+  the answers to its `workspace/configuration` requests (#140).
 - **Settings stay consistent.** Every contributed setting is in
   `src/constants/config.ts` and is read somewhere, and every setting the code
   reads is contributed; `tests/config.test.ts` enforces it. Removing a value
   from a setting's enum needs a migration entry in
-  `src/utils/settingsMigration.ts` (see `compact`, #115).
+  `src/utils/settingsMigration.ts` (see `compact`, #115). A setting has
+  `"scope": "resource"`, so that workspace folders can differ in it, unless it
+  is read once per window.
 
 ## Build and test
 
@@ -69,7 +72,9 @@ npm run test:integration  # VS Code integration tests against the real server
   `type`; ESLint enforces it, and the loader keeps any import it is not told
   is a type.
 - Integration tests (`tests/integration/`) download VS Code into
-  `.vscode-test/` and run the bundled extension with the real server.
+  `.vscode-test/` and run the bundled extension with the real server. Tests in
+  `tests/multiroot/` run in a second window, on a workspace of two folders
+  that `tests/runTest.ts` writes.
 - `npm run test:corpus` is an opt-in regression run of the bundled server over
   the private corpus; see [docs/CORPUS_TESTING.md](docs/CORPUS_TESTING.md).
 

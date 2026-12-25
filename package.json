@@ -3,7 +3,7 @@
     "type": "module",
     "displayName": "STARLIMS Scripting Language",
     "description": "Comprehensive language support for STARLIMS SSL: formatting, IntelliSense, diagnostics, and code quality tools",
-    "version": "1.28.0",
+    "version": "1.29.0",
     "engines": {
         "vscode": "^1.105.0"
     },
@@ -73,6 +73,7 @@
             "title": "STARLIMS Scripting Language (SSL)",
             "properties": {
                 "ssl.globals": {
+                    "scope": "resource",
                     "type": "array",
                     "default": [],
                     "items": {
@@ -81,6 +82,7 @@
                     "description": "Variable names that should always be treated as declared globals (Hungarian notation recommended)"
                 },
                 "ssl.format.indentStyle": {
+                    "scope": "resource",
                     "type": "string",
                     "enum": [
                         "tab",
@@ -90,6 +92,7 @@
                     "description": "Character type for indentation"
                 },
                 "ssl.format.indentWidth": {
+                    "scope": "resource",
                     "type": "integer",
                     "default": 1,
                     "minimum": 1,
@@ -97,6 +100,7 @@
                     "description": "Number of spaces per indent level when ssl.format.indentStyle is 'space' (tab mode uses editor.tabSize)"
                 },
                 "ssl.format.builtinFunctionCase": {
+                    "scope": "resource",
                     "type": "string",
                     "enum": [
                         "preserve",
@@ -106,6 +110,7 @@
                     "description": "Casing for built-in function names when formatting. PascalCase normalizes to canonical casing, preserve keeps user's choice."
                 },
                 "ssl.format.wrapLength": {
+                    "scope": "resource",
                     "type": "integer",
                     "default": 90,
                     "minimum": 0,
@@ -113,21 +118,25 @@
                     "description": "Maximum line length before wrapping (0 disables line wrapping)"
                 },
                 "ssl.format.operatorSpacing": {
+                    "scope": "resource",
                     "type": "boolean",
                     "default": true,
                     "description": "Insert spaces around operators when formatting"
                 },
                 "ssl.format.commaSpacing": {
+                    "scope": "resource",
                     "type": "boolean",
                     "default": true,
                     "description": "Insert spaces after commas when formatting"
                 },
                 "ssl.format.semicolonEnforcement": {
+                    "scope": "resource",
                     "type": "boolean",
                     "default": true,
                     "description": "Ensure statements end with semicolons when formatting"
                 },
                 "ssl.format.blankLinesBetweenProcs": {
+                    "scope": "resource",
                     "type": "integer",
                     "default": 1,
                     "minimum": 0,
@@ -140,16 +149,19 @@
                     "description": "Automatically insert the matching :END... keyword (e.g. :ENDIF, :ENDCASE, :ENDINLINECODE) when pressing Enter on a block-opening line such as :IF, :WHILE, :FOR, :BEGINCASE, :TRY, :PROCEDURE, :REGION, :BEGININLINECODE."
                 },
                 "ssl.format.formatOnSave": {
+                    "scope": "resource",
                     "type": "boolean",
                     "default": false,
                     "description": "Format SSL documents with the language server when saving. Equivalent to editor.formatOnSave for SSL files."
                 },
                 "ssl.format.trimTrailingWhitespace": {
+                    "scope": "resource",
                     "type": "boolean",
                     "default": true,
                     "description": "Remove trailing whitespace from all lines when formatting"
                 },
                 "ssl.format.maxConsecutiveBlankLines": {
+                    "scope": "resource",
                     "type": "integer",
                     "default": 2,
                     "minimum": 0,
@@ -157,11 +169,13 @@
                     "description": "Collapse runs of more than this many consecutive blank lines when formatting (default 2, matching starlims-lsp). 0 disables the cap and preserves blank lines as written."
                 },
                 "ssl.format.sql.enabled": {
+                    "scope": "resource",
                     "type": "boolean",
                     "default": true,
                     "description": "Format inline SQL string literals passed to SQL functions (such as SQLExecute, RunSQL, LSearch, GetSSLDataset) and single-use local variables passed only to them when true"
                 },
                 "ssl.format.sql.keywordCase": {
+                    "scope": "resource",
                     "type": "string",
                     "enum": [
                         "preserve",
@@ -172,6 +186,7 @@
                     "description": "Preferred casing for SQL keywords when SQL formatting is enabled"
                 },
                 "ssl.format.sql.identifierCase": {
+                    "scope": "resource",
                     "type": "string",
                     "enum": [
                         "preserve",
@@ -187,6 +202,7 @@
                     "markdownDescription": "Casing applied to table/column/alias identifiers in reflowed SQL (LSP formatter). Force-folding can break queries on SQL Server case-sensitive collations, so `preserve` is the default. Double-quoted identifiers and ODBC `{…}` escape interiors are always preserved."
                 },
                 "ssl.format.sql.indentSpaces": {
+                    "scope": "resource",
                     "type": "integer",
                     "default": 4,
                     "minimum": 1,
@@ -194,6 +210,7 @@
                     "description": "Number of spaces to indent formatted SQL clauses (ignored when SQL formatting disabled)"
                 },
                 "ssl.format.sql.style": {
+                    "scope": "resource",
                     "type": "string",
                     "enum": [
                         "standard",
@@ -209,16 +226,19 @@
                     "description": "SQL formatting style. 'canonicalCompact' follows the official STARLIMS Style Guide. A stored 'compact' (retired) is migrated to 'canonicalCompact'."
                 },
                 "ssl.naming.hungarianNotation.enabled": {
+                    "scope": "resource",
                     "type": "boolean",
                     "default": true,
                     "description": "Enable Hungarian notation validation"
                 },
                 "ssl.naming.hungarianNotation.checkTypes": {
+                    "scope": "resource",
                     "type": "boolean",
                     "default": true,
                     "description": "Warn when a variable's Hungarian prefix promises one type but its assigned expression produces another (diagnostic hungarian_type_mismatch), e.g. nCode := SubStr(sText, 1, 4). Independent of ssl.naming.hungarianNotation.enabled: this reports a name that contradicts its own prefix, and only ever inspects names that already carry one, so it stays quiet on code that does not use the convention."
                 },
                 "ssl.naming.hungarianNotation.prefixes": {
+                    "scope": "resource",
                     "type": "array",
                     "default": [
                         "s",
@@ -236,6 +256,7 @@
                     "description": "Hungarian notation prefixes allowed for variable names"
                 },
                 "ssl.diagnostics.rules": {
+                    "scope": "resource",
                     "type": "object",
                     "default": {},
                     "description": "Per-rule severity overrides, applied by the language server. Keys are stable rule slugs (e.g. parameters_first, prefer_exitcase, udobject_array_in_clause); values are 'off' (drop the rule), 'hint', 'info', 'warn' or 'error'. A rule listed here shows even when it is info tier and ssl.diagnostics.infoDiagnostics is off.",
@@ -254,6 +275,7 @@
                             "arithmetic_type_mismatch",
                             "array_index_whole_number",
                             "assignment_in_condition",
+                            "bare_keyword_statement",
                             "bare_logical_operator",
                             "base_outside_class",
                             "base_requires_inherit",
@@ -284,6 +306,7 @@
                             "createudobject_builtin_misuse",
                             "datasource_default_required",
                             "datasource_repeated_parameters",
+                            "datasource_sql_colon_placeholder",
                             "datasource_sql_question_placeholder",
                             "datasource_sql_semicolon",
                             "datasource_undeclared_placeholder",
@@ -387,6 +410,7 @@
                             "sql_literal_splice",
                             "sql_select_star",
                             "sql_suspect_placeholder",
+                            "sql_values_misplaced",
                             "step_spacing",
                             "step_zero_literal",
                             "stray_block_keyword",
@@ -403,6 +427,7 @@
                             "unknown_keyword",
                             "unknown_method",
                             "unknown_procedure",
+                            "unknown_script",
                             "unknown_token",
                             "unmatched_block_end",
                             "unmatched_delimiter",
@@ -418,6 +443,7 @@
                     }
                 },
                 "ssl.diagnostics.endpointPatterns": {
+                    "scope": "resource",
                     "type": "array",
                     "default": [],
                     "items": {
@@ -426,40 +452,65 @@
                     "markdownDescription": "Case-insensitive path substrings that mark a script as an SSL endpoint. Endpoint scripts get `Request` and `Response` as pre-injected ambients (no `undeclared_variable`, hover and completion both surface them). A leading `/* … Endpoint: …;` docblock in the first ~30 lines also activates endpoint mode without configuration."
                 },
                 "ssl.diagnostics.unusedVariables": {
+                    "scope": "resource",
                     "type": "boolean",
                     "default": false,
                     "description": "Report declared variables that are never used (hint severity, code unused_variable). Off by default: usage counting is name-based and deliberately conservative."
                 },
+                "ssl.diagnostics.undeclaredVariables": {
+                    "scope": "resource",
+                    "type": "boolean",
+                    "default": false,
+                    "markdownDescription": "Report the use of a variable the script does not declare (warning, code `undeclared_variable`). Names in `#ssl.globals#` and names an `:INCLUDE` declares count as declared. Off by default: a script may read variables its caller declares."
+                },
+                "ssl.diagnostics.sqlParams": {
+                    "scope": "resource",
+                    "type": "boolean",
+                    "default": false,
+                    "markdownDescription": "Report a `?name?` SQL placeholder whose name no declared variable has (warning, code `invalid_sql_param`). Off by default: a script may read variables its caller declares."
+                },
+                "ssl.diagnostics.unknownScripts": {
+                    "scope": "resource",
+                    "type": "boolean",
+                    "default": false,
+                    "markdownDescription": "Report an `ExecFunction` or `DoProc` target whose category or script is not in the workspace (warning, code `unknown_script`). Turn it on where the workspace holds the whole system; in a part of one, every call into the rest would be reported."
+                },
                 "ssl.diagnostics.infoDiagnostics": {
+                    "scope": "resource",
                     "type": "boolean",
                     "default": false,
                     "markdownDescription": "Enable the info severity tier: advisory style observations and idiom notes (e.g. `sql_comma_join`, `c_style_comment_closer`, `negative_logic`) aimed at assistant/LLM consumers and teams that want the full picture. Off by default so the everyday surface stays errors/warnings/hints. A rule listed explicitly in `ssl.diagnostics.rules` always shows regardless of this gate."
                 },
                 "ssl.diagnostics.maxProcedureCodeLines": {
+                    "scope": "resource",
                     "type": "integer",
                     "default": 80,
                     "minimum": 0,
                     "markdownDescription": "Flag a procedure or class method with more than this many code lines as a prompt to review its length (`procedure_length_review`, info tier). Blank and comment-only lines do not count. `0` disables. Shown only with `#ssl.diagnostics.infoDiagnostics#` on or an explicit `#ssl.diagnostics.rules#` entry."
                 },
                 "ssl.diagnostics.maxScriptCodeLines": {
+                    "scope": "resource",
                     "type": "integer",
                     "default": 400,
                     "minimum": 0,
                     "markdownDescription": "Flag a server script with more than this many code lines as a prompt to review its size (`script_size_review`, info tier). Blank and comment-only lines do not count. `0` disables. Shown only with `#ssl.diagnostics.infoDiagnostics#` on or an explicit `#ssl.diagnostics.rules#` entry."
                 },
                 "ssl.diagnostics.maxScriptProcedures": {
+                    "scope": "resource",
                     "type": "integer",
                     "default": 12,
                     "minimum": 0,
                     "markdownDescription": "Flag a server script with more than this many local procedures as a prompt to review its size (`script_size_review`, info tier). `0` disables. Shown only with `#ssl.diagnostics.infoDiagnostics#` on or an explicit `#ssl.diagnostics.rules#` entry."
                 },
                 "ssl.diagnostics.maxScriptBytes": {
+                    "scope": "resource",
                     "type": "integer",
                     "default": 51200,
                     "minimum": 0,
                     "markdownDescription": "Flag a file over this many bytes as past the size limit (`script_size_ceiling`, warning). Every server script, class and data source (SSL or SQL) is measured, line endings included, so a CRLF file counts one byte more per line than the same file with LF. `0` disables."
                 },
                 "ssl.styleGuide.limitBlockDepth": {
+                    "scope": "resource",
                     "type": "integer",
                     "default": 4,
                     "minimum": 0,
@@ -467,6 +518,7 @@
                     "description": "Maximum nesting level for control structures (0 = disabled)"
                 },
                 "ssl.intellisense.codeLens.enabled": {
+                    "scope": "resource",
                     "type": "boolean",
                     "default": true,
                     "description": "Show CodeLens reference counts above procedures"
@@ -477,11 +529,13 @@
                     "description": "Auto-open the signature help popup while typing inside a function call. When false (default), signature help is available on hover and explicit invocation (Ctrl+Shift+Space) only. Changes take effect after reloading the window."
                 },
                 "ssl.intellisense.inlayHints.enabled": {
+                    "scope": "resource",
                     "type": "boolean",
                     "default": true,
                     "description": "Enable inlay hints for parameter names"
                 },
                 "ssl.intellisense.inlayHints.minParameterCount": {
+                    "scope": "resource",
                     "type": "integer",
                     "default": 2,
                     "minimum": 1,

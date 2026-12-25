@@ -10,7 +10,9 @@ export function run(): Promise<void> {
         timeout: 20000 // Increase timeout for integration tests
     });
 
-    const testsRoot = path.resolve(__dirname, 'integration');
+    // The folder of suites to run, set by runTest.ts: `integration`, or
+    // `multiroot` for the ones that need a workspace of two folders.
+    const testsRoot = path.resolve(__dirname, process.env.SSL_TEST_SUITE ?? 'integration');
 
     return new Promise(async (resolve, reject) => {
         try {

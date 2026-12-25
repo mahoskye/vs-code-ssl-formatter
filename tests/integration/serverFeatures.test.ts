@@ -79,7 +79,8 @@ suite('Server-provided editor features', () => {
     }
 
     // One sample per rule that had a fix in the extension before the server
-    // offered one, plus a rule with a fix only here.
+    // offered one, the rules the server has had a fix for since v0.37.0, and
+    // a rule with a fix only here.
     const samples: [code: string, content: string][] = [
         ['keyword_uppercase', ':PROCEDURE Demo;\n:if .T.;\n:ENDIF;\n:ENDPROC;\n'],
         ['not_preferred_operator', ':PROCEDURE Demo;\n:PARAMETERS nA;\n:RETURN nA <> 1;\n:ENDPROC;\n'],
@@ -90,6 +91,10 @@ suite('Server-provided editor features', () => {
         ['direct_procedure_call', ':PROCEDURE Tally;\n:RETURN 1;\n:ENDPROC;\n\n:PROCEDURE Demo;\n:RETURN Tally();\n:ENDPROC;\n'],
         ['execfunction_missing_quotes', ':PROCEDURE Demo;\n:RETURN RunDS(Orders.GetPending);\n:ENDPROC;\n'],
         ['scientific_notation', ':PROCEDURE Demo;\n:DECLARE nVal;\nnVal := 7e2;\n:RETURN nVal;\n:ENDPROC;\n'],
+        ['bare_keyword_statement', ':PROCEDURE Demo;\n:WHILE .T.;\n\tEXITWHILE;\n:ENDWHILE;\n:ENDPROC;\n'],
+        ['bare_logical_operator', ':PROCEDURE Demo;\n:PARAMETERS bA, bB;\n:RETURN bA :AND. bB;\n:ENDPROC;\n'],
+        ['comment_swallows_code', ':PROCEDURE Demo;\n:DECLARE nA;\n/* note */ nA := 1;\n:RETURN nA;\n:ENDPROC;\n'],
+        ['comment_text_after_terminator', ':PROCEDURE Demo;\n:DECLARE nA;\n/* text; */\nnA := 1;\n:RETURN nA;\n:ENDPROC;\n'],
         ['redeclare_is_noop', ':PROCEDURE Demo;\n:DECLARE nA;\n:DECLARE nA;\nnA := 1;\n:RETURN nA;\n:ENDPROC;\n'],
     ];
     for (const [code, content] of samples) {
@@ -253,6 +258,45 @@ suite('Server-provided editor features', () => {
             await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
             await removeTempFolder(folder);
         }
+    });
+
+    test('datasource_sql_colon_placeholder: one preferred fix in the SQL, no suppression', async () => {
+        const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'ssl-ds-'));
+        try {
+            const file = path.join(folder, 'items.ds');
+            fs.writeFileSync(file, ':PARAMETERS sName := "";\nSELECT ID FROM ITEMS WHERE NAME LIKE:sName\n');
+            const doc = await vscode.workspace.openTextDocument(file);
+            await vscode.window.showTextDocument(doc);
+            const diagnostic = await waitForDiagnostic(doc, 'datasource_sql_colon_placeholder');
+            const actions = await codeActions(doc, diagnostic.range, vscode.CodeActionKind.QuickFix.value);
+            const edits = actions.filter(a => a.edit);
+            assert.strictEqual(edits.length, 1, `expected one fix, got: ${actions.map(a => a.title).join(' | ')}`);
+            assert.ok(edits[0].isPreferred, 'and it should be preferred');
+            await vscode.workspace.applyEdit(edits[0].edit!);
+            assert.ok(doc.getText().includes('LIKE @sName'), doc.getText());
+            await vscode.commands.executeCommand('workbench.action.files.save');
+        } finally {
+            await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+            await removeTempFolder(folder);
+        }
+    });
+
+    test('new findings without a fix get one suppression per scope', async () => {
+        const doc = await open(':PROCEDURE Demo;\n:PARAMETERS nA;\nRunSQL("DELETE FROM ITEMS WHERE ID = ?", {nA});\n:ENDPROC;\n');
+        const diagnostic = await waitForDiagnostic(doc, 'sql_values_misplaced');
+        assert.strictEqual(diagnostic.severity, vscode.DiagnosticSeverity.Error);
+        const titles = (await codeActions(doc, diagnostic.range, vscode.CodeActionKind.QuickFix.value))
+            .map(a => a.title).filter(t => t.includes('sql_values_misplaced'));
+        assert.deepStrictEqual(titles.sort(), [
+            "Suppress 'sql_values_misplaced' for this file",
+            "Suppress 'sql_values_misplaced' on this line"
+        ]);
+
+        // In inline code the server's own suppression is the file form.
+        const inline = await open(':PROCEDURE Demo;\n:BEGININLINECODE Q;\n:WHILE .T.;\nLOOP;\n:ENDWHILE;\n:ENDINLINECODE;\n:ENDPROC;\n');
+        const bare = await waitForDiagnostic(inline, 'bare_keyword_statement');
+        const edits = (await codeActions(inline, bare.range, vscode.CodeActionKind.QuickFix.value)).filter(a => a.edit);
+        assert.deepStrictEqual(edits.map(a => a.title), ["Suppress 'bare_keyword_statement' in this file"]);
     });
 
     test('multi-line SQL string and code block get one file suppression, not two', async () => {

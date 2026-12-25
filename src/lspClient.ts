@@ -3,6 +3,7 @@ import * as os from 'os';
 import * as fs from 'fs';
 import * as vscode from 'vscode';
 import {
+    type ConfigurationRequest,
     LanguageClient,
     type LanguageClientOptions,
     type ServerOptions,
@@ -98,11 +99,14 @@ function createServerOptions(serverPath: string): ServerOptions {
 }
 
 /**
- * Gets the current SSL configuration formatted for the LSP server.
+ * Gets the current SSL configuration formatted for the LSP server: as it holds
+ * for `resource` (a workspace folder or a document), or for the window without
+ * one. `null` rather than undefined tells VS Code that no resource is meant,
+ * so it logs no warning for reading resource-scoped settings without one.
  */
-function getSSLConfiguration(): object {
-    const config = vscode.workspace.getConfiguration('ssl');
-    const editorConfig = vscode.workspace.getConfiguration('editor', { languageId: 'ssl' });
+function getSSLConfiguration(resource: vscode.Uri | null = null): { ssl: object } {
+    const config = vscode.workspace.getConfiguration('ssl', resource);
+    const editorConfig = vscode.workspace.getConfiguration('editor', { uri: resource ?? undefined, languageId: 'ssl' });
     const indentStyle = config.get<string>('format.indentStyle', 'tab');
     const tabSizeValue = editorConfig.get<number | string>('tabSize', 4);
     const tabSize = typeof tabSizeValue === 'number' ? tabSizeValue : 4;
@@ -111,7 +115,6 @@ function getSSLConfiguration(): object {
     const hungarianPrefixes = config.get<string[]>('naming.hungarianNotation.prefixes', ['s', 'n', 'b', 'd', 'a', 'o', 'fn', 'v']);
     const rules = config.get<Record<string, string>>('diagnostics.rules', {});
     const endpointPatterns = config.get<string[]>('diagnostics.endpointPatterns', []);
-    const unusedVariables = config.get<boolean>('diagnostics.unusedVariables', false);
 
     return {
         ssl: {
@@ -147,7 +150,10 @@ function getSSLConfiguration(): object {
                 maxBlockDepth: config.get<number>('styleGuide.limitBlockDepth', 4),
                 rules,
                 endpointPatterns,
-                unusedVariables,
+                unusedVariables: config.get<boolean>('diagnostics.unusedVariables', false),
+                undeclaredVariables: config.get<boolean>('diagnostics.undeclaredVariables', false),
+                sqlParams: config.get<boolean>('diagnostics.sqlParams', false),
+                unknownScripts: config.get<boolean>('diagnostics.unknownScripts', false),
                 infoDiagnostics: config.get<boolean>('diagnostics.infoDiagnostics', false),
                 maxProcedureCodeLines: config.get<number>('diagnostics.maxProcedureCodeLines', 80),
                 maxScriptCodeLines: config.get<number>('diagnostics.maxScriptCodeLines', 400),
@@ -166,6 +172,21 @@ function getSSLConfiguration(): object {
         }
     };
 }
+
+/**
+ * Answers the server's `workspace/configuration` requests. Since starlims-lsp
+ * v0.37.0 it asks for section `ssl` of each workspace folder, and of each open
+ * document outside every folder, and lays the answer over the settings sent
+ * before. The client's own answer is the raw `ssl` section, whose key names
+ * are the extension's; this one is the tree the server reads.
+ */
+const answerConfigurationRequest: ConfigurationRequest.MiddlewareSignature = (params, token, next) => {
+    if (params.items.some(item => item.section !== 'ssl')) {
+        return next(params, token);
+    }
+    return params.items.map(item =>
+        getSSLConfiguration(item.scopeUri ? vscode.Uri.parse(item.scopeUri) : null).ssl);
+};
 
 /**
  * Creates client options for the language client.
@@ -187,15 +208,19 @@ function createClientOptions(context: vscode.ExtensionContext): LanguageClientOp
             { scheme: 'untitled', language: 'ssl' }
         ],
         // Settings reach the server only as the tree getSSLConfiguration()
-        // builds: in initializationOptions and in the didChangeConfiguration
-        // notifications sent by the listener in startClient. The raw `ssl`
-        // section is not synchronized, because its key names are the
-        // extension's, not the server's.
+        // builds: in initializationOptions, in the didChangeConfiguration
+        // notifications sent by the listener in startClient, and in the
+        // answers to its workspace/configuration requests (settings by
+        // folder). The raw `ssl` section is never sent, because its key names
+        // are the extension's, not the server's.
         //
         // File watchers are not statically registered here: starlims-lsp
         // dynamically registers workspace/didChangeWatchedFiles for all five
         // SSL extensions (*.srvscr, *.ssl, *.ssl.txt, *.ds, *.ds.txt).
-        initializationOptions: getSSLConfiguration()
+        initializationOptions: getSSLConfiguration(),
+        middleware: {
+            workspace: { configuration: answerConfigurationRequest }
+        }
     };
 }
 

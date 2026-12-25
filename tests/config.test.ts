@@ -12,7 +12,7 @@ import { CONFIG_KEYS, CONFIG_DEFAULTS } from "../src/constants/config";
 
 const ROOT = process.cwd();
 const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf-8"));
-const contributed: Record<string, { default?: unknown }> = pkg.contributes.configuration.properties;
+const contributed: Record<string, { default?: unknown; scope?: string }> = pkg.contributes.configuration.properties;
 
 function sourceFiles(dir: string): string[] {
     return readdirSync(dir).flatMap(name => {
@@ -47,6 +47,17 @@ describe("Contributed settings", () => {
         for (const [key, def] of Object.entries(contributed)) {
             expect((CONFIG_DEFAULTS as Record<string, unknown>)[key], key).to.deep.equal(def.default);
         }
+    });
+
+    it("settings can differ by workspace folder, but for the ones read once per window", () => {
+        // VS Code ignores a setting in a folder's settings.json unless its
+        // scope is `resource`; the default is `window`.
+        const windowOnly = Object.keys(contributed).filter(key => contributed[key].scope !== "resource");
+        expect(windowOnly.sort()).to.deep.equal([
+            CONFIG_KEYS.EDITOR_AUTO_INSERT_BLOCK_CLOSERS,
+            CONFIG_KEYS.INTELLISENSE_SIGNATURE_HELP_AUTO_TRIGGER,
+            CONFIG_KEYS.TRACE_SERVER
+        ].sort());
     });
 
     it("every setting the code reads is contributed", () => {
